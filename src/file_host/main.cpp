@@ -5,8 +5,8 @@
 #include <stdexcept>
 
 int main(int argc, char** argv) {
-    if (argc != 3 || argv[1][0] == '\0') {
-        std::fprintf(stderr, "Usage: %s <root_directory> <port>\n", argv[0]);
+    if ((argc != 3 && argc != 4) || argv[1][0] == '\0') {
+        std::fprintf(stderr, "Usage: %s <root_directory> <port> [bind_address]\n", argv[0]);
         return 1;
     }
 
@@ -20,7 +20,8 @@ int main(int argc, char** argv) {
 
         httplib::Server server;
         register_endpoints(server, argv[1]);
-        return server.listen("127.0.0.1", port) ? 0 : 1;
+        const char* bind_address = argc == 4 ? argv[3] : "127.0.0.1";
+        return server.listen(bind_address, port) ? 0 : 1;
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
         return 1;

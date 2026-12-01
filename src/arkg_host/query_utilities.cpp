@@ -14,8 +14,12 @@
 #include <queue>
 #include <stdexcept>
 #include <string_view>
-#include <thread>
 #include <utility>
+
+struct query_request {
+    vector<float> embedding;
+    size_t top_k;
+};
 
 namespace {
 constexpr int subgraph_paths_size_tag = 10;
@@ -23,33 +27,6 @@ constexpr int subgraph_paths_data_tag = 20;
 constexpr int query_results_size_tag = 30;
 constexpr int query_results_data_tag = 40;
 constexpr size_t embedding_dimension = 384;
-
-struct query_request {
-    vector<float> embedding;
-    size_t top_k;
-};
-
-struct query_inbox {
-    mutex sync_mutex;
-    condition_variable query_ready;
-    condition_variable response_ready;
-    condition_variable request_slot_ready;
-    string request;
-    string response;
-    bool request_waiting = false;
-    bool request_in_progress = false;
-    bool response_available = false;
-};
-
-struct local_query_gate {
-    mutex sync_mutex;
-    condition_variable query_ready;
-    condition_variable workers_finished;
-    shared_ptr<const query_request> request;
-    size_t generation = 0;
-    size_t completed_workers = 0;
-    vector<nlohmann::json> worker_results;
-};
 
 query_request parse_query_request(const string& body) {
     const auto json = nlohmann::json::parse(body);
@@ -98,11 +75,13 @@ void register_query_endpoint(httplib::Server& server, query_inbox& inbox) {
             inbox.response_ready.wait(lock, [&] {
                 return inbox.response_available;
             });
-            response.set_content(inbox.response, "application/json");
+            auto body = move(inbox.response);
             inbox.response_available = false;
             inbox.request_in_progress = false;
             lock.unlock();
             inbox.request_slot_ready.notify_one();
+
+            response.set_content(move(body), "application/json");
         } catch (const exception& error) {
             response.status = 400;
             response.set_content(nlohmann::json{{"error", error.what()}}.dump(),
@@ -129,9 +108,7 @@ void finish_query(query_inbox& inbox, string response) {
 
 string broadcast_query(int rank, query_inbox* inbox) {
     string body;
-    if (rank == 0) {
-        body = wait_for_query(*inbox);
-    }
+    if (rank == 0) body = wait_for_query(*inbox);
 
     uint64_t byte_count = body.size();
     MPI_Bcast(&byte_count, 1, MPI_UINT64_T, 0, MPI_COMM_WORLD);
@@ -151,9 +128,6 @@ void publish_query(local_query_gate& gate, shared_ptr<const query_request> reque
         lock_guard lock(gate.sync_mutex);
         gate.request = move(request);
         gate.completed_workers = 0;
-        for (auto& results : gate.worker_results) {
-            results = nlohmann::json::array();
-        }
         ++gate.generation;
     }
     gate.query_ready.notify_all();
@@ -164,7 +138,9 @@ vector<nlohmann::json> wait_for_local_results(local_query_gate& gate) {
     gate.workers_finished.wait(lock, [&] {
         return gate.completed_workers == gate.worker_results.size();
     });
-    return gate.worker_results;
+    vector<nlohmann::json> results(gate.worker_results.size());
+    results.swap(gate.worker_results);
+    return results;
 }
 
 struct scored_node {
@@ -241,6 +217,8 @@ nlohmann::json query_subgraph(const graph& subgraph, const string& subgraph_path
     };
 }
 
+}
+
 void run_graph_worker(size_t worker_id, int rank, span<const string> subgraph_paths,
                       vector<graph>& subgraphs, local_query_gate& gate) {
     size_t last_generation = 0;
@@ -276,6 +254,7 @@ void run_graph_worker(size_t worker_id, int rank, span<const string> subgraph_pa
     }
 }
 
+namespace {
 nlohmann::json flatten_worker_results(vector<nlohmann::json> worker_results) {
     nlohmann::json results = nlohmann::json::array();
     for (auto& worker : worker_results) {
@@ -296,7 +275,7 @@ void send_results_to_master(const nlohmann::json& results) {
     MPI_Send(bytes.data(), byte_count, MPI_CHAR, 0, query_results_data_tag, MPI_COMM_WORLD);
 }
 
-nlohmann::json collect_rank_results(int world_size, nlohmann::json local_results) {
+void collect_rank_results(int world_size, nlohmann::json& results) {
     for (int rank = 1; rank < world_size; ++rank) {
         int byte_count;
         MPI_Recv(&byte_count, 1, MPI_INT, rank, query_results_size_tag,
@@ -308,12 +287,13 @@ nlohmann::json collect_rank_results(int world_size, nlohmann::json local_results
         string bytes(static_cast<size_t>(byte_count), '\0');
         MPI_Recv(bytes.data(), byte_count, MPI_CHAR, rank, query_results_data_tag,
                  MPI_COMM_WORLD, MPI_STATUS_IGNORE);
-        auto remote_results = nlohmann::json::parse(bytes);
-        for (auto& result : remote_results) {
-            local_results.push_back(move(result));
+        auto remote = nlohmann::json::parse(bytes);
+        for (auto& result : remote) {
+            results.push_back(move(result));
         }
     }
-    return local_results;
+}
+
 }
 
 void run_query_coordinator(int rank, const string& source_host_url,
@@ -326,19 +306,20 @@ void run_query_coordinator(int rank, const string& source_host_url,
         auto request = make_shared<const query_request>(parse_query_request(body));
         publish_query(gate, move(request));
 
-        auto local_results = flatten_worker_results(wait_for_local_results(gate));
+        auto results = flatten_worker_results(wait_for_local_results(gate));
         if (rank == 0) {
-            auto all_results = collect_rank_results(world_size, move(local_results));
+            collect_rank_results(world_size, results);
             finish_query(*inbox, nlohmann::json{
                 {"source_host_url", source_host_url},
-                {"results", move(all_results)},
+                {"results", move(results)},
             }.dump());
         } else {
-            send_results_to_master(local_results);
+            send_results_to_master(results);
         }
     }
 }
 
+namespace {
 string get_graph_file(httplib::Client& client, const string& subgraph_path,
                       const string& filename) {
     const string path = (filesystem::path(subgraph_path) / filename).generic_string();
@@ -580,22 +561,19 @@ void readin_local_subgraphs(span<const string> thread_subgraph_paths,
     local_subgraphs.reserve(thread_subgraph_paths.size());
 
     for (const string& subgraph_path : thread_subgraph_paths) {
+        const auto load_indices = [&](const string& filename) {
+            return decode_indices(get_graph_file(graph_file_client, subgraph_path, filename),
+                                  filename);
+        };
+
         graph subgraph;
-        subgraph.offsets = decode_indices(
-            get_graph_file(graph_file_client, subgraph_path, "offsets.bin"), "offsets.bin");
-        subgraph.neighbors = decode_indices(
-            get_graph_file(graph_file_client, subgraph_path, "neighbors.bin"), "neighbors.bin");
+        subgraph.offsets = load_indices("offsets.bin");
+        subgraph.neighbors = load_indices("neighbors.bin");
         subgraph.embeddings = decode_embeddings(
             get_graph_file(graph_file_client, subgraph_path, "embeddings.bin"));
-        subgraph.doc_indices = decode_indices(
-            get_graph_file(graph_file_client, subgraph_path, "doc_indices.bin"),
-            "doc_indices.bin");
-        subgraph.chunk_byte_offsets = decode_indices(
-            get_graph_file(graph_file_client, subgraph_path, "chunk_byte_offsets.bin"),
-            "chunk_byte_offsets.bin");
-        subgraph.chunk_byte_lengths = decode_indices(
-            get_graph_file(graph_file_client, subgraph_path, "chunk_byte_lengths.bin"),
-            "chunk_byte_lengths.bin");
+        subgraph.doc_indices = load_indices("doc_indices.bin");
+        subgraph.chunk_byte_offsets = load_indices("chunk_byte_offsets.bin");
+        subgraph.chunk_byte_lengths = load_indices("chunk_byte_lengths.bin");
         subgraph.doc_paths = nlohmann::json::parse(
             get_graph_file(graph_file_client, subgraph_path, "doc_paths.json"))
                                  .get<vector<string>>();
@@ -605,107 +583,53 @@ void readin_local_subgraphs(span<const string> thread_subgraph_paths,
     }
 }
 
-void run_query_host(int rank, const string& graph_host_url, const string& source_host_url,
-                    int query_port, const vector<string>& local_subgraph_paths) {
-    const int requested_worker_count = static_cast<int>(local_subgraph_paths.size());
-    const int requested_team_size = requested_worker_count + 1;
+void load_thread_subgraphs(int thread_id, const string& graph_host_url,
+                           const vector<string>& local_subgraph_paths,
+                           const vector<size_t>& thread_subgraph_indices,
+                           span<const string>& thread_subgraph_paths,
+                           vector<graph>& local_subgraphs,
+                           bool& startup_failed, string& startup_error) {
+    if (thread_id == 0) return;
 
-    vector<size_t> thread_subgraph_indices;
-    local_query_gate gate;
-    query_inbox inbox;
-    httplib::Server server;
-    thread server_thread;
-    string startup_error;
-    int worker_count = 0;
-    bool startup_failed = false;
-
-    omp_set_dynamic(0);
-    #pragma omp parallel num_threads(requested_team_size) shared(worker_count, startup_failed, startup_error)
-    {
-        const int thread_id = omp_get_thread_num();
-
-        #pragma omp single
+    const int worker_id = thread_id - 1;
+    try {
+        extract_view_of_local_subgraph_paths(local_subgraph_paths, thread_subgraph_indices,
+                                             worker_id, thread_subgraph_paths);
+        httplib::Client graph_file_client(graph_host_url.c_str());
+        readin_local_subgraphs(thread_subgraph_paths, local_subgraphs, graph_file_client);
+    } catch (const exception& error) {
+        #pragma omp critical(arkg_startup_error)
         {
-            worker_count = omp_get_num_threads() - 1;
-            if (worker_count == 0 && !local_subgraph_paths.empty()) {
+            startup_failed = true;
+            if (startup_error.empty()) startup_error = error.what();
+        }
+    }
+}
+
+void sync_startup_status_and_setup_query_endpoint(
+    int rank, int query_port, httplib::Server& server, query_inbox& inbox,
+    bool& startup_failed, string& startup_error) {
+    // have only thread 0 (communicators) of each rank participate in checking wether startup failed
+    if (omp_get_thread_num() == 0) {
+        // check if any rank failed to start up
+        int local_failure = startup_failed ? 1 : 0;
+        int any_failure = 0;
+        MPI_Allreduce(&local_failure, &any_failure, 1, MPI_INT, MPI_MAX,
+                      MPI_COMM_WORLD);
+        startup_failed = any_failure != 0;
+
+        if (!startup_failed && rank == 0) {
+            register_query_endpoint(server, inbox);
+            if (!server.bind_to_port("127.0.0.1", query_port)) {
                 startup_failed = true;
-                startup_error = "OpenMP did not create a graph worker thread";
-            } else if (worker_count > 0) {
-                calc_thread_subgraph_indices(worker_count, local_subgraph_paths.size(),
-                                             thread_subgraph_indices);
-                gate.worker_results.resize(static_cast<size_t>(worker_count));
+                startup_error = "Failed to bind the query server to port " +
+                                to_string(query_port);
             }
         }
 
-        vector<graph> local_subgraphs;
-        span<const string> thread_subgraph_paths;
-        if (thread_id > 0) {
-            const int worker_id = thread_id - 1;
-            try {
-                extract_view_of_local_subgraph_paths(local_subgraph_paths,
-                                                     thread_subgraph_indices,
-                                                     worker_id,
-                                                     thread_subgraph_paths);
-                httplib::Client graph_file_client(graph_host_url.c_str());
-                readin_local_subgraphs(thread_subgraph_paths, local_subgraphs,
-                                       graph_file_client);
-            } catch (const exception& error) {
-                #pragma omp critical(arkg_startup_error)
-                {
-                    startup_failed = true;
-                    if (startup_error.empty()) startup_error = error.what();
-                }
-            }
-        }
-
-        #pragma omp barrier
-
-        if (thread_id == 0) {
-            int local_failure = startup_failed ? 1 : 0;
-            int any_failure = 0;
-            MPI_Allreduce(&local_failure, &any_failure, 1, MPI_INT, MPI_MAX,
-                          MPI_COMM_WORLD);
-            startup_failed = any_failure != 0;
-
-            if (!startup_failed && rank == 0) {
-                register_query_endpoint(server, inbox);
-                if (!server.bind_to_port("127.0.0.1", query_port)) {
-                    startup_failed = true;
-                    startup_error = "Failed to bind the query server to port " +
-                                    to_string(query_port);
-                }
-            }
-
-            local_failure = startup_failed ? 1 : 0;
-            MPI_Bcast(&local_failure, 1, MPI_INT, 0, MPI_COMM_WORLD);
-            startup_failed = local_failure != 0;
-
-            if (!startup_failed && rank == 0) {
-                server_thread = thread([&server] { server.listen_after_bind(); });
-            }
-        }
-
-        #pragma omp barrier
-
-        if (!startup_failed) {
-            if (thread_id == 0) {
-                run_query_coordinator(rank, source_host_url, gate,
-                                      rank == 0 ? &inbox : nullptr);
-            } else {
-                run_graph_worker(static_cast<size_t>(thread_id - 1), rank,
-                                 thread_subgraph_paths, local_subgraphs, gate);
-            }
-        }
-    }
-
-    if (server_thread.joinable()) {
-        server.stop();
-        server_thread.join();
-    }
-    if (startup_failed) {
-        if (startup_error.empty()) {
-            startup_error = "A different rank failed while starting the query host";
-        }
-        throw runtime_error(startup_error);
+        // check if registering the query endpoint failed on rank 0
+        local_failure = startup_failed ? 1 : 0;
+        MPI_Bcast(&local_failure, 1, MPI_INT, 0, MPI_COMM_WORLD);
+        startup_failed = local_failure != 0;
     }
 }

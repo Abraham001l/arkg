@@ -1,5 +1,9 @@
 #pragma once
 #include <httplib.h>
+#include <nlohmann/json.hpp>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
 #include <span>
 #include <vector>
 #include <string>
@@ -35,5 +39,44 @@ void readin_local_subgraphs(span<const string> thread_subgraph_paths,
                             vector<graph>& local_subgraphs,
                             httplib::Client& graph_file_client);
 
-void run_query_host(int rank, const string& graph_host_url, const string& source_host_url,
-                    int query_port, const vector<string>& local_subgraph_paths);
+void load_thread_subgraphs(int thread_id, const string& graph_host_url,
+                           const vector<string>& local_subgraph_paths,
+                           const vector<size_t>& thread_subgraph_indices,
+                           span<const string>& thread_subgraph_paths,
+                           vector<graph>& local_subgraphs,
+                           bool& startup_failed, string& startup_error);
+
+struct query_inbox {
+    mutex sync_mutex;
+    condition_variable query_ready;
+    condition_variable response_ready;
+    condition_variable request_slot_ready;
+    string request;
+    string response;
+    bool request_waiting = false;
+    bool request_in_progress = false;
+    bool response_available = false;
+};
+
+struct query_request;
+
+struct local_query_gate {
+    mutex sync_mutex;
+    condition_variable query_ready;
+    condition_variable workers_finished;
+    shared_ptr<const query_request> request;
+    size_t generation = 0;
+    size_t completed_workers = 0;
+    vector<nlohmann::json> worker_results;
+};
+
+// Every thread in the host's OpenMP team must call this function.
+void sync_startup_status_and_setup_query_endpoint(
+    int rank, int query_port, httplib::Server& server, query_inbox& inbox,
+    bool& startup_failed, string& startup_error);
+
+void run_query_coordinator(int rank, const string& source_host_url,
+                           local_query_gate& gate, query_inbox* inbox);
+
+void run_graph_worker(size_t worker_id, int rank, span<const string> subgraph_paths,
+                      vector<graph>& subgraphs, local_query_gate& gate);

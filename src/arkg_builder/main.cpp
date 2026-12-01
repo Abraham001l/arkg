@@ -56,6 +56,7 @@ int main(int argc, char** argv) {
     vector<size_t> chunk_byte_lengths;
 
     // starting the parallel chunking and embedding process
+    omp_set_dynamic(0);
     #pragma omp parallel num_threads(thread_count)
     {
         #pragma omp single
