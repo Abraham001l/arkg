@@ -20,7 +20,7 @@ struct graph {
 };
 
 void populate_subgraph_paths(httplib::Client& client, const string& build_id,
-                             vector<string>& subgraph_paths);
+                             vector<string>& subgraph_paths, string* embedding_model);
 
 void calc_rank_subgraph_indices(size_t world_size, size_t num_subgraphs, vector<size_t>& rank_subgraph_indices);
 
@@ -60,6 +60,11 @@ struct query_inbox {
 
 struct query_request;
 
+struct query_embedding_config {
+    string server_url;
+    string model;
+};
+
 struct local_query_gate {
     mutex sync_mutex;
     condition_variable query_ready;
@@ -73,7 +78,7 @@ struct local_query_gate {
 // Every thread in the host's OpenMP team must call this function.
 void sync_startup_status_and_setup_query_endpoint(
     int rank, int query_port, httplib::Server& server, query_inbox& inbox,
-    bool& startup_failed, string& startup_error);
+    const query_embedding_config& embedding_config, bool& startup_failed, string& startup_error);
 
 void run_query_coordinator(int rank, const string& source_host_url,
                            local_query_gate& gate, query_inbox* inbox);

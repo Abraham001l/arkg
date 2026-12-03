@@ -24,10 +24,11 @@ int main(int argc, char** argv) {
     int rank;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 
-    if (argc != 5) {
+    if (argc != 5 && argc != 6) {
         if (rank == 0) {
             std::fprintf(stderr,
-                         "Usage: %s <graph_host_url> <source_host_url> <query_port> <build_id>\n",
+                         "Usage: %s <graph_host_url> <source_host_url> <query_port> <build_id>"
+                         " [embedding_server_url]\n",
                          argv[0]);
         }
         MPI_Finalize();
@@ -50,12 +51,15 @@ int main(int argc, char** argv) {
     }
 
     const string build_id = argv[4];
+    query_embedding_config embedding_config;
     vector<string> global_subgraph_paths;
     int manifest_loaded = 1;
     if (rank == 0) {
         try {
+            if (argc == 6) embedding_config.server_url = argv[5];
             httplib::Client graph_file_client(graph_host_url.c_str());
-            populate_subgraph_paths(graph_file_client, build_id, global_subgraph_paths);
+            string* model = embedding_config.server_url.empty() ? nullptr : &embedding_config.model;
+            populate_subgraph_paths(graph_file_client, build_id, global_subgraph_paths, model);
         } catch (const std::exception& error) {
             std::fprintf(stderr, "Failed to load build '%s': %s\n", build_id.c_str(), error.what());
             manifest_loaded = 0;
@@ -123,7 +127,7 @@ int main(int argc, char** argv) {
 
         #pragma omp barrier
         sync_startup_status_and_setup_query_endpoint(
-            rank, query_port, server, inbox, startup_failed, startup_error);
+            rank, query_port, server, inbox, embedding_config, startup_failed, startup_error);
         #pragma omp barrier
 
         if (!startup_failed) {

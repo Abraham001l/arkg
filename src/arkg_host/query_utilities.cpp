@@ -28,22 +28,29 @@ constexpr int query_results_size_tag = 30;
 constexpr int query_results_data_tag = 40;
 constexpr size_t embedding_dimension = 384;
 
-query_request parse_query_request(const string& body) {
-    const auto json = nlohmann::json::parse(body);
-    query_request request;
-    request.embedding = json.at("embedding").get<vector<float>>();
-    request.top_k = json.value("top_k", size_t{1});
+size_t parse_top_k(const nlohmann::json& body) {
+    const auto value = body.find("top_k");
+    if (value == body.end()) return 1;
 
-    if (request.embedding.size() != embedding_dimension) {
+    if (!value->is_number_integer() ||
+        (!value->is_number_unsigned() && value->get<int64_t>() <= 0)) {
+        throw invalid_argument("top_k must be a positive integer");
+    }
+    const auto top_k = value->get<uint64_t>();
+    if (top_k == 0 || top_k > numeric_limits<size_t>::max()) {
+        throw invalid_argument("top_k must be a positive integer that fits size_t");
+    }
+    return static_cast<size_t>(top_k);
+}
+
+void validate_query_embedding(const vector<float>& embedding) {
+    if (embedding.size() != embedding_dimension) {
         throw invalid_argument("embedding must contain exactly " +
                                to_string(embedding_dimension) + " floats");
     }
-    if (request.top_k == 0) {
-        throw invalid_argument("top_k must be greater than zero");
-    }
 
     double norm_squared = 0.0;
-    for (const float value : request.embedding) {
+    for (const float value : embedding) {
         if (!isfinite(value)) {
             throw invalid_argument("embedding values must be finite");
         }
@@ -52,41 +59,123 @@ query_request parse_query_request(const string& body) {
     if (norm_squared == 0.0) {
         throw invalid_argument("embedding must have a nonzero norm");
     }
+}
+
+query_request parse_query_request(const string& body) {
+    const auto json = nlohmann::json::parse(body);
+    query_request request{json.at("embedding").get<vector<float>>(), parse_top_k(json)};
+    validate_query_embedding(request.embedding);
     return request;
 }
 
-void register_query_endpoint(httplib::Server& server, query_inbox& inbox) {
+string submit_query(query_inbox& inbox, string query_body) {
+    unique_lock lock(inbox.sync_mutex);
+    inbox.request_slot_ready.wait(lock, [&] { return !inbox.request_in_progress; });
+
+    inbox.request = move(query_body);
+    inbox.request_waiting = true;
+    inbox.request_in_progress = true;
+    inbox.query_ready.notify_one();
+
+    inbox.response_ready.wait(lock, [&] { return inbox.response_available; });
+    auto body = move(inbox.response);
+    inbox.response_available = false;
+    inbox.request_in_progress = false;
+    lock.unlock();
+    inbox.request_slot_ready.notify_one();
+    return body;
+}
+
+void send_query_error(httplib::Response& response, int status, const string& message) {
+    response.status = status;
+    response.set_content(nlohmann::json{{"error", message}}.dump(), "application/json");
+}
+
+struct embedding_timeout : runtime_error {
+    using runtime_error::runtime_error;
+};
+
+vector<float> embed_query_text(const string& text, const query_embedding_config& config) {
+    httplib::Client client(config.server_url);
+    client.set_connection_timeout(5, 0);
+    client.set_read_timeout(30, 0);
+    client.set_max_timeout(30'000);
+
+    const nlohmann::json body{
+        {"model", config.model}, {"input", text}, {"encoding_format", "float"},
+    };
+    const auto response = client.Post("/v1/embeddings", body.dump(), "application/json");
+    if (!response) {
+        const auto error = response.error();
+        if (error == httplib::Error::ConnectionTimeout || error == httplib::Error::Timeout) {
+            throw embedding_timeout("Embedding request timed out");
+        }
+        throw runtime_error("Embedding request failed: " + httplib::to_string(error));
+    }
+    if (response->status == 504) throw embedding_timeout("Embedding server timed out");
+    if (response->status != 200) {
+        throw runtime_error("Embedding server returned HTTP " + to_string(response->status));
+    }
+
+    const auto result = nlohmann::json::parse(response->body);
+    const auto& rows = result.at("data");
+    if (!rows.is_array() || rows.size() != 1) {
+        throw runtime_error("Embedding server must return exactly one embedding");
+    }
+    auto embedding = rows.at(0).at("embedding").get<vector<float>>();
+    validate_query_embedding(embedding);
+    return embedding;
+}
+
+void register_query_endpoints(httplib::Server& server, query_inbox& inbox,
+                              const query_embedding_config& embedding_config) {
     server.Post("/query", [&inbox](const httplib::Request& request,
                                     httplib::Response& response) {
         try {
             // Reject malformed requests before any rank enters a collective operation.
             parse_query_request(request.body);
 
-            unique_lock lock(inbox.sync_mutex);
-            inbox.request_slot_ready.wait(lock, [&] {
-                return !inbox.request_in_progress;
-            });
-
-            inbox.request = request.body;
-            inbox.request_waiting = true;
-            inbox.request_in_progress = true;
-            inbox.query_ready.notify_one();
-
-            inbox.response_ready.wait(lock, [&] {
-                return inbox.response_available;
-            });
-            auto body = move(inbox.response);
-            inbox.response_available = false;
-            inbox.request_in_progress = false;
-            lock.unlock();
-            inbox.request_slot_ready.notify_one();
-
-            response.set_content(move(body), "application/json");
+            response.set_content(submit_query(inbox, request.body), "application/json");
         } catch (const exception& error) {
-            response.status = 400;
-            response.set_content(nlohmann::json{{"error", error.what()}}.dump(),
-                                 "application/json");
+            send_query_error(response, 400, error.what());
         }
+    });
+
+    server.Post("/query/text", [&inbox, embedding_config](const httplib::Request& request,
+                                                          httplib::Response& response) {
+        string text;
+        size_t top_k;
+        try {
+            const auto body = nlohmann::json::parse(request.body);
+            text = body.at("text").get<string>();
+            if (text.find_first_not_of(" \t\r\n\f\v") == string::npos) {
+                throw invalid_argument("text must not be blank");
+            }
+            top_k = parse_top_k(body);
+        } catch (const exception& error) {
+            send_query_error(response, 400, error.what());
+            return;
+        }
+
+        if (embedding_config.server_url.empty()) {
+            send_query_error(response, 503, "No query embedding server is configured");
+            return;
+        }
+
+        // Only claim the MPI query slot once the embedding is ready.
+        vector<float> embedding;
+        try {
+            embedding = embed_query_text(text, embedding_config);
+        } catch (const embedding_timeout& error) {
+            send_query_error(response, 504, error.what());
+            return;
+        } catch (const exception& error) {
+            send_query_error(response, 502, error.what());
+            return;
+        }
+
+        const nlohmann::json body{{"embedding", move(embedding)}, {"top_k", top_k}};
+        response.set_content(submit_query(inbox, body.dump()), "application/json");
     });
 }
 
@@ -407,13 +496,17 @@ void validate_graph(const graph& subgraph) {
 }
 
 void populate_subgraph_paths(httplib::Client& client, const string& build_id,
-                             vector<string>& subgraph_paths) {
+                             vector<string>& subgraph_paths, string* embedding_model) {
     if (build_id.empty() || build_id == "." || build_id == ".." ||
         build_id.find_first_of("/\\") != string::npos) {
         throw invalid_argument("Build ID must be a single directory name");
     }
 
     const auto manifest = nlohmann::json::parse(get_graph_file(client, build_id, "manifest.json"));
+    if (embedding_model) {
+        *embedding_model = manifest.at("embedding_model").get<string>();
+        if (embedding_model->empty()) throw runtime_error("Graph manifest has no embedding model");
+    }
     const auto& shards = manifest.at("shards");
     if (!shards.is_array()) throw runtime_error("Graph manifest shards must be an array");
 
@@ -608,7 +701,7 @@ void load_thread_subgraphs(int thread_id, const string& graph_host_url,
 
 void sync_startup_status_and_setup_query_endpoint(
     int rank, int query_port, httplib::Server& server, query_inbox& inbox,
-    bool& startup_failed, string& startup_error) {
+    const query_embedding_config& embedding_config, bool& startup_failed, string& startup_error) {
     // have only thread 0 (communicators) of each rank participate in checking wether startup failed
     if (omp_get_thread_num() == 0) {
         // check if any rank failed to start up
@@ -619,7 +712,7 @@ void sync_startup_status_and_setup_query_endpoint(
         startup_failed = any_failure != 0;
 
         if (!startup_failed && rank == 0) {
-            register_query_endpoint(server, inbox);
+            register_query_endpoints(server, inbox, embedding_config);
             if (!server.bind_to_port("127.0.0.1", query_port)) {
                 startup_failed = true;
                 startup_error = "Failed to bind the query server to port " +
