@@ -47,9 +47,11 @@ $env:ARKG_DASHBOARD_SSH = 'abraham01cyb@alien1'
   number of questions, and the number of matches per shard. A checkout with
   the older script exposes its fixed smoke-test settings.
 - The histories show up to 30 jobs of each type from the last 90 days. Slurm
-  status refreshes while a run is active. Graph statistics come from the
-  manifest and each shard's CSR files. Detailed connectivity is skipped for
-  shards over 100,000 nodes or 2 million neighbor entries.
+  status refreshes while a run is active. After publishing a graph, the Slurm
+  job computes graph statistics from the saved shards and adds them to the
+  build report. To populate statistics for a historical job, run
+  `python3 -B -m dashboard.graph_statistics <job_id>` from the repository root
+  on the node holding the graph files.
 - Build results show the Slurm runtime. The job log is saved to
   `build_reports/<job_id>.log`. The builder writes phase timings by rank and
   worker to `build_reports/<job_id>/report.json` after publishing the graph.

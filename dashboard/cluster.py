@@ -189,7 +189,9 @@ def details(kind, job_id):
         manifest = read_json(path) if path else None
         if manifest:
             data["manifest"] = manifest
-            data["shards"] = [shard_statistics(path.parent, s) for s in manifest["shards"]]
+            statistics = report.get("graph_statistics")
+            data["shards"] = (statistics["shards"] if statistics else
+                              [shard_statistics(path.parent, shard) for shard in manifest["shards"]])
     else:
         data["report"] = read_json(REPORT_ROOTS[kind] / job_id / "report.json")
     return data

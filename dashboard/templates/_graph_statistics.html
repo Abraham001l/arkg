@@ -1,0 +1,88 @@
+{% macro pct(value) -%}
+  {%- if value is not none -%}{{ "%.1f%%"|format(value) }}{%- else -%}&mdash;{%- endif -%}
+{%- endmacro %}
+{% macro bytes(value) -%}
+  {%- if value >= 1073741824 -%}{{ "%.2f"|format(value / 1073741824) }} GiB
+  {%- elif value >= 1048576 -%}{{ "%.2f"|format(value / 1048576) }} MiB
+  {%- elif value >= 1024 -%}{{ "%.2f"|format(value / 1024) }} KiB
+  {%- else -%}{{ "{:,}".format(value) }} B{%- endif -%}
+{%- endmacro %}
+{% macro distribution(title, label, bins, total) %}
+<section class="panel table-panel">
+  <header class="panel-heading"><h2>{{ title }}</h2></header>
+  {% if bins %}
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th scope="col">{{ label }}</th><th scope="col">Chunks</th><th scope="col">Share</th></tr></thead>
+        <tbody>
+          {% for bin in bins %}
+            <tr>
+              <th scope="row">{{ bin.range }}</th>
+              <td>{{ "{:,}".format(bin.chunks) }}</td>
+              <td><meter min="0" max="{{ total }}" value="{{ bin.chunks }}" aria-hidden="true"></meter>
+                {{ pct(100 * bin.chunks / total) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="panel-note">This build has no chunks.</p>
+  {% endif %}
+</section>
+{% endmacro %}
+{% set graph = statistics.summary %}
+<section aria-label="Graph statistics">
+  <div class="metrics">
+    <div class="metric"><span>Isolated chunks</span><strong>{{ pct(graph.isolates_pct) }}</strong>
+      <small>{{ "{:,}".format(graph.isolates) }} of {{ "{:,}".format(graph.node_count) }}</small></div>
+    <div class="metric"><span>Connected components</span><strong>{{ "{:,}".format(graph.components) }}</strong>
+      <small>Largest has {{ "{:,}".format(graph.largest_component_size) }} chunks</small></div>
+    <div class="metric"><span>Within-shard density</span><strong>{{ "%.4g%%"|format(graph.density * 100) }}</strong>
+      <small>{{ "{:,}".format(graph.possible_edges) }} eligible pairs</small></div>
+    <div class="metric"><span>Stored graph size</span><strong>{{ bytes(graph.total_bytes) }}</strong>
+      <small>CSR, embeddings, and metadata</small></div>
+  </div>
+  <div class="history-grid">
+    {{ distribution("Degree distribution", "Neighbors per chunk", graph.degree_histogram, graph.node_count) }}
+    {{ distribution("Component size distribution", "Chunks per component", graph.component_size_histogram, graph.node_count) }}
+  </div>
+  <section class="panel table-panel">
+    <header class="panel-heading"><h2>Cross-file links</h2></header>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th scope="col">Scope</th><th scope="col">Cross-file edges</th><th scope="col">Share of edges</th><th scope="col">Chunks with a cross-file neighbor</th><th scope="col">Coverage</th></tr></thead>
+        <tbody>
+          {% for row in [graph] + statistics.shards %}
+            <tr><th scope="row">{{ row.id or "Build" }}</th>
+              <td>{{ "{:,}".format(row.cross_file_edges) }}</td>
+              <td>{{ pct(row.cross_file_edge_pct) }}</td>
+              <td>{{ "{:,}".format(row.cross_file_chunks) }} of {{ "{:,}".format(row.cross_file_eligible_chunks) }}</td>
+              <td>{{ pct(row.cross_file_coverage_pct) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="panel-note">Coverage uses chunks in shards with at least two input files. Edges only connect chunks within a shard.</p>
+  </section>
+  <section class="panel table-panel">
+    <header class="panel-heading"><h2>Storage footprint</h2></header>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th scope="col">Scope</th><th scope="col">CSR</th><th scope="col">Embeddings</th><th scope="col">Metadata</th><th scope="col">CSR bytes per chunk</th></tr></thead>
+        <tbody>
+          {% for row in [graph] + statistics.shards %}
+            <tr><th scope="row">{{ row.id or "Build" }}</th>
+              <td>{{ bytes(row.csr_bytes) }}</td>
+              <td>{{ bytes(row.embedding_bytes) }}</td>
+              <td>{{ bytes(row.metadata_bytes) }}</td>
+              <td>{{ "%.1f"|format(row.csr_bytes_per_chunk) if row.csr_bytes_per_chunk is not none else "&mdash;"|safe }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="panel-note">Statistics computed in {{ "%.3f"|format(statistics.analysis_seconds) }} s after graph publication.</p>
+  </section>
+</section>

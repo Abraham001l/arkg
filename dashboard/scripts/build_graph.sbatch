@@ -89,3 +89,5 @@ wait_for_http "$graph_url/crawl_dir" "$!"
 mpirun --mca osc '^ucx' -np 2 --map-by ppr:1:node --bind-to none -x SLURM_JOB_ID \
     bash "$PWD/dashboard/scripts/build_graph.sbatch" \
     --rank "$source_url" "$graph_url"
+
+python3 -B -m dashboard.graph_statistics "$SLURM_JOB_ID"

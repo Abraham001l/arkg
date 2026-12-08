@@ -19,11 +19,15 @@
   <p class="muted timing-unavailable">No phase timings were recorded for this build.</p>
 {% endif %}
 {% if data.manifest %}
+  {% if data.report and data.report.graph_statistics %}
+    {% set statistics = data.report.graph_statistics %}
+    {% include "_graph_statistics.html" %}
+  {% endif %}
   <section class="panel table-panel">
     <header class="panel-heading"><h2>Graph structure by shard</h2></header>
     <div class="table-scroll">
       <table>
-        <thead><tr><th>Shard</th><th>Nodes</th><th>Edges</th><th>Density</th><th>Avg. degree</th><th>Isolates</th><th>Components</th><th>Largest component</th></tr></thead>
+        <thead><tr><th>Shard</th><th>Nodes</th><th>Edges</th><th>Density</th><th>Avg. degree</th>{% if statistics %}<th>Median / p95 / max degree</th>{% endif %}<th>Isolates</th><th>Components</th><th>Largest component</th></tr></thead>
         <tbody>
         {% for shard in data.shards %}
           <tr><th scope="row" class="mono">{{ shard.id }}</th>
@@ -31,9 +35,16 @@
             <td>{{ "{:,}".format(shard.edges) }}</td>
             <td>{{ "%.3f"|format(shard.density * 100) }}%</td>
             <td>{{ "%.2f"|format(shard.average_degree) }}</td>
+            {% if statistics %}
+              <td>{% if shard.median_degree is not none %}{{ "%g"|format(shard.median_degree) }} / {{ shard.p95_degree }} / {{ shard.max_degree }}{% else %}&mdash;{% endif %}</td>
+            {% endif %}
             <td>{{ shard.isolates if shard.isolates is not none else "—" }}</td>
             <td>{{ shard.components if shard.components is not none else "—" }}</td>
-            <td>{{ "%.1f%%"|format(shard.largest_component_pct) if shard.largest_component_pct is not none else "—" }}</td>
+            <td>
+              {% if shard.largest_component_pct is not none %}
+                {% if statistics %}{{ "{:,}".format(shard.largest_component_size) }} &middot; {% endif %}{{ "%.1f%%"|format(shard.largest_component_pct) }}
+              {% else %}&mdash;{% endif %}
+            </td>
           </tr>
         {% endfor %}
         </tbody>
