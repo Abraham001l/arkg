@@ -8,6 +8,7 @@ find_package(BLAS REQUIRED)
 
 add_executable(arkg_builder
     src/arkg_builder/main.cpp
+    src/arkg_builder/build_timing.cpp
     src/arkg_builder/doc_utilities.cpp
     src/arkg_builder/embedding_utilities.cpp
     src/arkg_builder/graph_utilities.cpp

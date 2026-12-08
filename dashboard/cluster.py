@@ -182,7 +182,9 @@ def details(kind, job_id):
     data = {"job": job, "log": re.sub(r"\x1b\[[0-9;]*m", "", log),
             "manifest": None, "shards": [], "report": None}
     if kind == "build":
-        build_id = recorded_build(job_id)
+        data["report"] = read_json(REPORT_ROOTS[kind] / job_id / "report.json")
+        report = data["report"] or {}
+        build_id = report.get("build_id") or recorded_build(job_id)
         path = graph_manifest_path(build_id)
         manifest = read_json(path) if path else None
         if manifest:

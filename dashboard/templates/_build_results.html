@@ -12,6 +12,13 @@
     <div class="metric"><span>Graph nodes</span><strong>{{ "{:,}".format(totals.node_count) }}</strong></div>
     <div class="metric"><span>Undirected edges</span><strong>{{ "{:,}".format(totals.edges) }}</strong></div>
   </div>
+{% endif %}
+{% if timing %}
+  {% include "_build_timing.html" %}
+{% elif data.manifest %}
+  <p class="muted timing-unavailable">No phase timings were recorded for this build.</p>
+{% endif %}
+{% if data.manifest %}
   <section class="panel table-panel">
     <header class="panel-heading"><h2>Graph structure by shard</h2></header>
     <div class="table-scroll">
@@ -41,7 +48,6 @@
       <div><dt>Cosine threshold</dt><dd>{{ "%.3g"|format(data.manifest.threshold) }}</dd></div>
       <div><dt>Shards</dt><dd>{{ data.shards|length }}</dd></div>
     </dl>
-    <p class="muted">This job recorded total Slurm runtime. Timings for individual build phases are not available.</p>
   </section>
 {% else %}
   <div class="notice">No graph manifest was saved for this run.</div>

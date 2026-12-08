@@ -108,6 +108,28 @@ input[readonly] { background: #f1f4f9; }
 .metric strong { font-size: clamp(1.4rem, 3vw, 2rem); line-height: 1.15; font-variant-numeric: tabular-nums; }
 .metric small { font-size: .92rem; color: var(--muted); font-weight: 600; }
 .table-panel, .query-panel, .log-panel { margin-bottom: 1rem; }
+.timing-unavailable { margin-bottom: 1rem; }
+.timing-value { font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.timing-chart { padding: 1rem 1.25rem; }
+.timing-legend { display: flex; flex-wrap: wrap; gap: .35rem 1rem; padding: 0; margin: .75rem 0; list-style: none; }
+.timing-legend li { display: flex; align-items: center; gap: .35rem; font-size: .85rem; }
+.timing-legend .timing-phase { width: .7rem; height: .7rem; border-radius: .15rem; }
+.timing-rank + .timing-rank { margin-top: 1rem; }
+.timing-rank-label { display: flex; justify-content: space-between; gap: .5rem; font-variant-numeric: tabular-nums; }
+.timing-track { display: flex; height: .85rem; background: #edf2f7; border-radius: .25rem; overflow: hidden; margin: .35rem 0; }
+.timing-track .timing-phase { flex-shrink: 0; }
+.phase-discover_documents { background: #647bc0; }
+.phase-load_documents { background: #278574; }
+.phase-distribute_documents { background: #c07636; }
+.phase-wait_and_receive_documents { background: #925bb1; }
+.phase-parallel_region { background: #2456c7; }
+.phase-adjacency { background: #a04765; }
+.phase-csr { background: #738132; }
+.phase-save_graph { background: #248496; }
+.phase-other { background: #8a96a6; }
+.timing-details { font-size: .9rem; }
+.timing-details summary { width: fit-content; color: var(--blue-dark); cursor: pointer; }
+.timing-details .table-scroll { margin-top: .5rem; }
 .table-scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 th, td { padding: .7rem .85rem; border-bottom: 1px solid var(--line); white-space: nowrap; font-size: .9rem; }

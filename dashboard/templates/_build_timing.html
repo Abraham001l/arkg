@@ -1,0 +1,59 @@
+{% macro duration(seconds) -%}
+  {%- if seconds >= 1 -%}{{ "%.3f"|format(seconds) }} s
+  {%- elif seconds >= 0.001 -%}{{ "%.2f"|format(seconds * 1000) }} ms
+  {%- else -%}{{ "%.1f"|format(seconds * 1000000) }} &micro;s
+  {%- endif -%}
+{%- endmacro %}
+<section class="panel table-panel" aria-labelledby="build-timing-heading">
+  <header class="panel-heading">
+    <div>
+      <h2 id="build-timing-heading">Build timing</h2>
+      <p class="muted">From builder startup through graph publication</p>
+    </div>
+    <strong class="timing-value">{{ duration(timing.elapsed_seconds) }}</strong>
+  </header>
+  <div class="timing-chart">
+    <p class="muted">Ranks run concurrently. Bars use the same elapsed-time scale.</p>
+    <ul class="timing-legend">
+      {% for key, label in timing.legend %}
+        <li><span class="timing-phase phase-{{ key }}" aria-hidden="true"></span>{{ label }}</li>
+      {% endfor %}
+    </ul>
+    {% for rank in timing.ranks %}
+      <div class="timing-rank">
+        <div class="timing-rank-label"><strong>Rank {{ rank.rank }}</strong><span>{{ duration(rank.elapsed_seconds) }}</span></div>
+        <div class="timing-track" aria-hidden="true">
+          {% for phase in rank.phases %}
+            <span class="timing-phase phase-{{ phase.key }}" style="width: {{ phase.percent }}%" title="{{ phase.label }} &middot; {{ duration(phase.seconds) }}"></span>
+          {% endfor %}
+        </div>
+        <details class="timing-details">
+          <summary>Rank {{ rank.rank }} phase and worker timings</summary>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th scope="col">Phase</th><th scope="col">Elapsed</th></tr></thead>
+              <tbody>
+              {% for phase in rank.phases %}
+                <tr><th scope="row">{{ phase.label }}</th><td>{{ duration(phase.seconds) }}</td></tr>
+              {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th scope="col">Worker</th><th scope="col">Chunks</th><th scope="col">Chunking</th><th scope="col">Embedding request</th></tr></thead>
+              <tbody>
+              {% for worker in rank.workers %}
+                <tr><th scope="row">{{ worker.thread_id }}</th><td>{{ worker.chunk_count }}</td>
+                  <td>{{ duration(worker.chunking_seconds) }}</td>
+                  <td>{{ duration(worker.embedding_request_seconds) }}</td>
+              </tr>
+              {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+    {% endfor %}
+  </div>
+</section>

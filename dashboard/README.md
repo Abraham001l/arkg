@@ -51,7 +51,12 @@ $env:ARKG_DASHBOARD_SSH = 'abraham01cyb@alien1'
   manifest and each shard's CSR files. Detailed connectivity is skipped for
   shards over 100,000 nodes or 2 million neighbor entries.
 - Build results show the Slurm runtime. The job log is saved to
-  `build_reports/<job_id>.log`.
+  `build_reports/<job_id>.log`. The builder writes phase timings by rank and
+  worker to `build_reports/<job_id>/report.json` after publishing the graph.
+  Graph Build Analysis shows the elapsed time through publication, rank phase
+  bars on a shared scale, and worker details. Older builds still show graph metrics.
+  A run outside Slurm uses the build ID as the report directory. Set
+  `ARKG_PRINT_CSR=1` when running the builder directly to print the graph.
 - Query reports distinguish host startup from per-query latency, which includes
   embedding and retrieval. The report and service logs live in
   `query_reports/<job_id>/`, and the Slurm log is `query_reports/<job_id>.log`.

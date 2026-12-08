@@ -127,6 +127,43 @@ def start_run(request: Request, kind: str, csrf: Annotated[str, Form()],
     return RedirectResponse(f"/{kind}/{job_id}", status_code=303)
 
 
+def build_timing_chart(report):
+    ranks = report.get("ranks")
+    if not ranks:
+        return None
+
+    stage_labels = {
+        "discover_documents": "Discover files",
+        "load_documents": "Load documents",
+        "distribute_documents": "Distribute documents",
+        "wait_and_receive_documents": "Wait and receive",
+        "parallel_region": "Chunking and embedding",
+        "adjacency": "Build adjacency",
+        "csr": "Build CSR",
+        "save_graph": "Save graph",
+        "other": "Other builder work",
+    }
+    scale = max(rank["elapsed_seconds"] for rank in ranks) or 1
+    rows = []
+    visible = set()
+    for rank in ranks:
+        stages = dict(rank["stages_seconds"])
+        stages["other"] = max(0, rank["elapsed_seconds"] - sum(stages.values()))
+        phases = [
+            {"key": key, "label": label, "seconds": stages[key], "percent": 100 * stages[key] / scale}
+            for key, label in stage_labels.items()
+            if stages.get(key, 0) > 0
+        ]
+        visible.update(phase["key"] for phase in phases)
+        rows.append(dict(rank, phases=phases))
+
+    return {
+        "elapsed_seconds": report["graph_publication_seconds"],
+        "ranks": rows,
+        "legend": [(key, label) for key, label in stage_labels.items() if key in visible],
+    }
+
+
 @app.get("/{kind}/{job_id}")
 def run_details(request: Request, kind: str, job_id: str):
     if kind not in {"build", "query"} or not re.fullmatch(r"[0-9]{1,18}", job_id):
@@ -146,4 +183,6 @@ def run_details(request: Request, kind: str, job_id: str):
                if durations else None)
     totals = {key: sum(shard[key] for shard in data["shards"])
               for key in ("document_count", "node_count", "edges")}
-    return render(request, "analysis.html", page=kind, data=data, latency=latency, totals=totals)
+    timing = build_timing_chart(report) if kind == "build" else None
+    return render(request, "analysis.html", page=kind, data=data, latency=latency,
+                  totals=totals, timing=timing)
