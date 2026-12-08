@@ -49,8 +49,8 @@ wait_for_http() {
 if [[ ${1:-} == --rank ]]; then
     ./llama.cpp/build/bin/llama-server \
         --model ./models/bge-small-en-v1.5-q8_0.gguf \
-        --embedding --host 127.0.0.1 --port 8080 --parallel 8 \
-        --n-gpu-layers 99 &
+        --embedding --host 127.0.0.1 --port 8080 --parallel 12 \
+        --batch-size 512 --ubatch-size 512 --log-verbosity 2 --n-gpu-layers 99 &
     server_pids+=("$!")
     wait_for_http http://127.0.0.1:8080/health "$!"
     ./build/arkg_builder "$2" "$3"
@@ -62,10 +62,7 @@ if [[ $# != 0 || -z ${SLURM_JOB_ID:-} || $(hostname -s) != alien1 ]]; then
     exit 1
 fi
 
-source_root="$PWD/datasets/hotpotqa_smoke"
-if [[ ! -d $source_root ]]; then
-    source_root="$PWD/storage/full_hotpotqa_rawdata"
-fi
+source_root="$PWD/datasets/hotpotqa_subset"
 graph_root="$PWD/graph_builds"
 if [[ ! -d $source_root || -z $(find "$source_root" -type f -name '*.txt' -print -quit) ]]; then
     echo "No input text files found in $source_root" >&2

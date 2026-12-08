@@ -43,14 +43,16 @@ def verified_labels(report):
 
         valid_sources = {}
         datasets = Path("datasets").resolve()
+        aliases = labels.get("source_aliases", {})
         for name, digest in labels["sources"].items():
-            path = Path(name).resolve()
-            if path in indexed_paths and path.is_relative_to(datasets) and path.is_file():
-                with path.open("rb") as source:
-                    if hashlib.file_digest(source, "sha256").hexdigest() == digest:
-                        valid_sources[name] = path
+            for candidate in [name, *aliases.get(name, [])]:
+                path = Path(candidate).resolve()
+                if path in indexed_paths and path.is_relative_to(datasets) and path.is_file():
+                    with path.open("rb") as source:
+                        if hashlib.file_digest(source, "sha256").hexdigest() == digest:
+                            valid_sources.setdefault(name, set()).add(path)
         return {
-            query_id: dict(label, resolved_path=valid_sources[label["source_file"]])
+            query_id: dict(label, resolved_paths=valid_sources[label["source_file"]])
             for query_id, label in labels["queries"].items()
             if label["source_file"] in valid_sources
         }
@@ -84,7 +86,7 @@ def expected_passage_rank(query, label, candidates, k):
     end = start + label["byte_length"]
     rank = next((
         position for position, match in enumerate(candidates[:k], start=1)
-        if (Path(match["doc_path"]).resolve() == label["resolved_path"] and
+        if (Path(match["doc_path"]).resolve() in label["resolved_paths"] and
             2 * start <= 2 * match["byte_offset"] + match["byte_length"] < 2 * end)
     ), None)
     return {"title": label["title"], "rank": rank}

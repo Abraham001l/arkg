@@ -37,10 +37,13 @@ $env:ARKG_DASHBOARD_SSH = 'abraham01cyb@alien1'
 
 ## What the controls run
 
-- **Build new graph** uses the existing three-part HotpotQA preset from
-  `datasets/hotpotqa_smoke/` and saves graphs in `graph_builds/`. The
-  dashboard rejects larger inputs for this preset because the graph builder
-  uses a dense matrix.
+- **Build new graph** uses the 12-part, 5.3 MB HotpotQA subset from
+  `datasets/hotpotqa_subset/` and saves graphs in `graph_builds/`. It retains
+  the original smoke passages and adds the next nine parts of the corpus.
+  The dashboard caps this preset at 6 MB because the builder uses a dense matrix.
+  Each node uses one GPU-backed embedding server with 12 slots and a
+  512-token logical and physical batch size. The builder sends at most
+  64 chunks per HTTP request.
 - **New query test** uses the local `query_sets/hotpotqa-smoke.jsonl` file.
   Place it on the Slurm checkout before running a query test. With the updated
   script on the Slurm checkout, the form accepts any available build, the

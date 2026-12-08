@@ -11,7 +11,7 @@
           <a class="run-link" href="/{{ kind }}/{{ run.id }}">
             <span class="run-summary">
               <strong>{{ "Build" if kind == "build" else "Query test" }} {{ run.id }}</strong>
-              <span class="muted run-subtitle">{{ run.build_id or ("HotpotQA smoke test" if kind == "build" else "Waiting for results") }}</span>
+              <span class="muted run-subtitle">{{ run.build_id or ("HotpotQA subset" if kind == "build" else "Waiting for results") }}</span>
               <span class="run-date">{{ run.submitted|replace("T", " ") }}</span>
             </span>
             <span class="run-state">

@@ -201,12 +201,10 @@ def submit(kind, build_id=DEFAULT_BUILD, count=6, top_k=3):
     import fcntl
 
     if kind == "build":
-        source_root = Path("datasets/hotpotqa_smoke")
-        if SCRIPT_ROOT == LEGACY_SCRIPT_ROOT or not source_root.is_dir():
-            source_root = Path("storage/full_hotpotqa_rawdata")
-        inputs = list(source_root.rglob("*.txt"))
-        if len(inputs) != 3 or sum(path.stat().st_size for path in inputs) > 2_000_000:
-            raise ValueError("The build preset requires the three small HotpotQA smoke-test parts.")
+        source_root = Path("datasets/hotpotqa_subset")
+        inputs = list(source_root.glob("part-*.txt"))
+        if len(inputs) != 12 or sum(path.stat().st_size for path in inputs) > 6_000_000:
+            raise ValueError("The build preset requires the 12-file HotpotQA subset in datasets/hotpotqa_subset.")
         script, args = "build_graph.sbatch", ["--time=00:10:00", str(SCRIPT_ROOT / "build_graph.sbatch")]
     elif kind == "query":
         options = query_options()

@@ -171,17 +171,9 @@ void chunk_memory(const docs_container& local_docs, const int thread_id,
     }
 }
 
-void embed_chunks(const vector<string_view>& chunks, span<float>& embeddings) {
-    if (chunks.empty() ? !embeddings.empty()
-                       : embeddings.size() < chunks.size() || embeddings.size() % chunks.size() != 0) {
-        throw std::invalid_argument("Embedding slice must contain one row per chunk");
-    }
-    if (chunks.empty()) return;
+namespace {
 
-    httplib::Client client("http://127.0.0.1:8080");
-    client.set_connection_timeout(5, 0);
-    client.set_read_timeout(6000, 0);
-
+void embed_batch(httplib::Client& client, span<const string_view> chunks, span<float> embeddings) {
     std::string request;
     {
         nlohmann::json body = {
@@ -203,6 +195,30 @@ void embed_chunks(const vector<string_view>& chunks, span<float>& embeddings) {
     embedding_reader reader(embeddings, chunks.size());
     if (!nlohmann::json::sax_parse(response->body, &reader) || !reader.finish()) {
         throw std::runtime_error("Invalid embedding response: unexpected row count, index, or width");
+    }
+}
+
+} // namespace
+
+void embed_chunks(const vector<string_view>& chunks, span<float>& embeddings) {
+    if (chunks.empty() ? !embeddings.empty()
+                       : embeddings.size() < chunks.size() || embeddings.size() % chunks.size() != 0) {
+        throw std::invalid_argument("Embedding slice must contain one row per chunk");
+    }
+    if (chunks.empty()) return;
+
+    httplib::Client client("http://127.0.0.1:8080");
+    client.set_connection_timeout(5, 0);
+    client.set_read_timeout(6000, 0);
+    client.set_keep_alive(true);
+
+    constexpr size_t chunks_per_request = 64;
+    const size_t dimensions = embeddings.size() / chunks.size();
+    const span<const string_view> input(chunks);
+    for (size_t first = 0; first < input.size(); first += chunks_per_request) {
+        const size_t count = std::min(chunks_per_request, input.size() - first);
+        embed_batch(client, input.subspan(first, count),
+                    embeddings.subspan(first * dimensions, count * dimensions));
     }
 }
 
