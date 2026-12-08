@@ -45,7 +45,10 @@ $env:ARKG_DASHBOARD_SSH = 'abraham01cyb@alien1'
   512-token logical and physical batch size. The builder sends at most
   64 chunks per HTTP request.
 - **New query test** uses the local `query_sets/hotpotqa-smoke.jsonl` file.
-  Place it on the Slurm checkout before running a query test. With the updated
+  Place it on the Slurm checkout before running a query test. The optional
+  HotpotQA subset evaluation set contains all 96 official questions whose two
+  supporting passages occur in the 12-part corpus. Query Analysis reports
+  evidence recall and both-passages hits separately for each source split. With the updated
   script on the Slurm checkout, the form accepts any available build, the
   number of questions, and the number of matches per shard. A checkout with
   the older script exposes its fixed smoke-test settings.

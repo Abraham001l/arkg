@@ -15,9 +15,10 @@ set -euo pipefail
 cd -- "$HOME/work/arkg"
 
 # ARKG_QUERY_OPTIONS_V1
-if [[ ( $# != 0 && $# != 3 ) || -z ${SLURM_JOB_ID:-} || $(hostname -s) != alien1 ]]; then
+# ARKG_QUERY_SETS_V1
+if [[ ( $# != 0 && $# != 3 && $# != 4 ) || -z ${SLURM_JOB_ID:-} || $(hostname -s) != alien1 ]]; then
     echo "Submit this job with sbatch from the ARKG checkout on alien1." >&2
-    echo "Optional arguments: <build_id> <query_count> <top_k>" >&2
+    echo "Optional arguments: <build_id> <query_count> <top_k> [query_set]" >&2
     exit 1
 fi
 

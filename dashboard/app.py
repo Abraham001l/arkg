@@ -83,7 +83,8 @@ def home(request: Request):
                       error=str(error))
 
 
-def form(request, kind, build_id="", count=None, top_k=3, error=None, status=200):
+def form(request, kind, build_id="", count=None, top_k=3, error=None, status=200,
+         query_set="hotpotqa-smoke"):
     options = None
     try:
         if kind == "query":
@@ -91,10 +92,13 @@ def form(request, kind, build_id="", count=None, top_k=3, error=None, status=200
     except ClusterUnavailable as unavailable:
         return render(request, "analysis.html", status_code=503, page=kind, form=True,
                       unavailable=str(unavailable))
+    query_sets = options["query_sets"] if options else []
+    selected = next((entry for entry in query_sets if entry["name"] == query_set),
+                    query_sets[0] if query_sets else None)
     return render(request, "analysis.html", status_code=status, page=kind, form=True, options=options,
                   build_id=build_id or (options["default_build"] if options else ""),
-                  count=count if count is not None else (options["count"] if options else 0),
-                  top_k=top_k, error=error)
+                  count=count if count is not None else (selected["count"] if selected else 0),
+                  top_k=top_k, error=error, query_set=selected)
 
 
 @app.get("/build")
@@ -103,27 +107,29 @@ def new_build(request: Request):
 
 
 @app.get("/query")
-def new_query(request: Request, build_id: str = "", count: int | None = None, top_k: int = 3):
-    return form(request, "query", build_id, count, top_k)
+def new_query(request: Request, build_id: str = "", count: int | None = None, top_k: int = 3,
+              query_set: str = "hotpotqa-smoke"):
+    return form(request, "query", build_id, count, top_k, query_set=query_set)
 
 
 @app.post("/{kind}", include_in_schema=False)
 def start_run(request: Request, kind: str, csrf: Annotated[str, Form()],
               build_id: Annotated[str, Form()] = "", count: Annotated[int, Form()] = 6,
-              top_k: Annotated[int, Form()] = 3):
+              top_k: Annotated[int, Form()] = 3,
+              query_set: Annotated[str, Form()] = "hotpotqa-smoke"):
     if kind not in {"build", "query"}:
         raise HTTPException(404)
     if not hmac.compare_digest(csrf.encode("utf-8"), CSRF.encode("utf-8")):
         raise HTTPException(403, "Refresh the page before submitting a run.")
     inputs = {"kind": kind}
     if kind == "query":
-        inputs.update(build_id=build_id, count=count, top_k=top_k)
+        inputs.update(build_id=build_id, count=count, top_k=top_k, query_set=query_set)
     try:
         job_id = cluster("submit", **inputs)
     except ValueError as error:
-        return form(request, kind, build_id, count, top_k, str(error), 409)
+        return form(request, kind, build_id, count, top_k, str(error), 409, query_set)
     except ClusterUnavailable as error:
-        return form(request, kind, build_id, count, top_k, str(error), 503)
+        return form(request, kind, build_id, count, top_k, str(error), 503, query_set)
     return RedirectResponse(f"/{kind}/{job_id}", status_code=303)
 
 

@@ -19,7 +19,8 @@ else:
 
 
 BUILD_ID = "build-SaYbIz"
-QUERY_SET = Path("query_sets/hotpotqa-smoke.jsonl")
+QUERY_SET = "hotpotqa-smoke"
+QUERY_SET_NAMES = (QUERY_SET, "hotpotqa-subset-eval")
 TOP_K = 3
 GRAPH_PORT = 18085
 QUERY_PORT = 18083
@@ -131,10 +132,11 @@ def run_experiment(run_dir, host_ip, report, build_id, count, top_k):
         graph_root, manifest_path = legacy_root, legacy_manifest
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     report["embedding_model"] = manifest["embedding_model"]
-    with QUERY_SET.open(encoding="utf-8") as source:
+    query_file = Path(report["query_set"])
+    with query_file.open(encoding="utf-8") as source:
         queries = [json.loads(line) for line in source if line.strip()]
     if not queries:
-        raise ValueError(f"No queries found in {QUERY_SET}")
+        raise ValueError(f"No queries found in {query_file}")
     if count is not None:
         if not 1 <= count <= len(queries):
             raise ValueError(f"Query count must be between 1 and {len(queries)}")
@@ -180,14 +182,14 @@ def run_experiment(run_dir, host_ip, report, build_id, count, top_k):
             report["queries_elapsed_seconds"] = time.perf_counter() - start
 
 
-def main(host_ip, build_id=BUILD_ID, count=None, top_k=TOP_K):
+def main(host_ip, build_id=BUILD_ID, count=None, top_k=TOP_K, query_set=QUERY_SET):
     job_id = os.environ["SLURM_JOB_ID"]
     run_dir = Path("query_reports") / job_id
     run_dir.mkdir(parents=True)
     report = {
         "job_id": job_id,
         "build_id": build_id,
-        "query_set": str(QUERY_SET),
+        "query_set": f"query_sets/{query_set}.jsonl",
         "top_k": top_k,
         "requested_query_count": count,
         "status": "failed",
@@ -219,5 +221,6 @@ if __name__ == "__main__":
     parser.add_argument("build_id", nargs="?", default=BUILD_ID)
     parser.add_argument("count", type=int, nargs="?")
     parser.add_argument("top_k", type=int, nargs="?", default=TOP_K)
+    parser.add_argument("query_set", nargs="?", default=QUERY_SET, choices=QUERY_SET_NAMES)
     args = parser.parse_args()
-    sys.exit(main(args.host_ip, args.build_id, args.count, args.top_k))
+    sys.exit(main(args.host_ip, args.build_id, args.count, args.top_k, args.query_set))

@@ -12,3 +12,12 @@ for (const form of document.querySelectorAll("form[method=post]")) {
     }
   });
 }
+
+const querySet = document.getElementById("query_set");
+if (querySet) {
+  querySet.addEventListener("change", () => {
+    const count = document.getElementById("count");
+    count.max = querySet.selectedOptions[0].dataset.count;
+    count.value = count.max;
+  });
+}

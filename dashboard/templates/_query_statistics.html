@@ -40,8 +40,25 @@
       <div><dt>Questions scored</dt><dd>{{ labeled.judged }} of {{ stats.completed }} completed</dd></div>
       <div><dt>Hit@{{ labeled.k }}</dt><dd>{{ labeled.hits }}/{{ labeled.judged }} &middot; {{ "%.1f%%"|format(100 * labeled.hits / labeled.judged) }}</dd></div>
       <div><dt>MRR@{{ labeled.k }}</dt><dd>{{ "%.3f"|format(labeled.mrr) }}</dd></div>
+      {% if labeled.passages is defined and labeled.passages > labeled.judged %}
+        <div><dt>Mean evidence recall@{{ labeled.k }}</dt><dd>{{ "%.1f%%"|format(labeled.mean_recall * 100) }} ({{ labeled.found_passages }}/{{ labeled.passages }} passages)</dd></div>
+        <div><dt>Both passages found</dt><dd>{{ labeled.all_evidence_hits }}/{{ labeled.judged }} questions</dd></div>
+      {% endif %}
     </dl>
-    <p class="muted">Scores use the top {{ labeled.k }} unique returned spans across all shards, ranked by cosine similarity. A hit means a returned span's midpoint falls inside the labeled passage. MRR gives more credit to earlier hits.</p>
+    <p class="muted">Scores use the top {{ labeled.k }} unique returned spans across all shards, ranked by cosine similarity. {% if labeled.uses_overlap %}A hit requires matching the source and overlapping at least half of the shorter byte range.
+      {% else %}A hit means a returned span's midpoint falls inside the labeled passage.{% endif %} MRR gives more credit to earlier hits.</p>
+    {% if labeled.splits %}
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th scope="col">HotpotQA split</th><th scope="col">Questions</th><th scope="col">Hit@{{ labeled.k }}</th><th scope="col">MRR@{{ labeled.k }}</th><th scope="col">Evidence recall</th><th scope="col">Both passages</th></tr></thead>
+          <tbody>
+            {% for row in labeled.splits %}
+              <tr><th scope="row">{{ row.split }}</th><td>{{ row.judged }}</td><td>{{ row.hits }}/{{ row.judged }}</td><td>{{ "%.3f"|format(row.mrr) }}</td><td>{{ "%.1f%%"|format(100 * row.mean_recall) }}</td><td>{{ row.all_evidence_hits }}/{{ row.judged }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
   {% else %}
     <p class="muted">Expected-passage scores are unavailable for this build and query set.</p>
   {% endif %}

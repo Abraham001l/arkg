@@ -11,12 +11,14 @@
 {% if data.report %}
   {% set report = data.report %}
   {% set stats = report.query_statistics|default(none) %}
+  {% set query_set_name = (report.query_set|default("hotpotqa-smoke.jsonl")).split("/")[-1].split(".")[0] %}
   <section class="result-head">
     <div>
       <h2>Query results</h2>
-      <p class="muted"><span class="mono">{{ report.build_id }}</span> · {{ report.top_k }} matches per shard</p>
+      <p class="muted"><span class="mono">{{ report.build_id }}</span> · {{ report.top_k }} matches per shard
+        {% if query_set_name == "hotpotqa-subset-eval" %}&middot; HotpotQA subset evaluation{% endif %}</p>
     </div>
-    <a class="button" href="/query?build_id={{ report.build_id|urlencode }}&amp;count={{ report.query_count|default(report.queries|length) }}&amp;top_k={{ report.top_k }}">Run again with these settings</a>
+    <a class="button" href="/query?build_id={{ report.build_id|urlencode }}&amp;count={{ report.query_count|default(report.queries|length) }}&amp;top_k={{ report.top_k }}&amp;query_set={{ query_set_name|urlencode }}">Run again with these settings</a>
   </section>
   <div class="metrics" aria-label="Query metrics">
     <div class="metric"><span>Questions completed</span><strong>{{ report.queries|rejectattr("error", "defined")|list|length }}</strong></div>
@@ -72,7 +74,15 @@
               <p>{{ retrieval.unique_spans }} unique spans from {{ retrieval.source_files }} files
                 &middot; {{ retrieval.shards_with_matches }}/{{ retrieval.shards_returned }} shards returned matches
                 &middot; {{ "{:,}".format(retrieval.source_bytes) }} source bytes</p>
-              {% if retrieval.expected_passage is defined %}
+              {% if retrieval.expected_passages is defined %}
+                <h3>Expected passages{% if query.split is defined %} ({{ query.split }}){% endif %}</h3>
+                <ul>
+                  {% for passage in retrieval.expected_passages %}
+                    <li>{{ passage.title }} &middot; {% if passage.rank %}Rank {{ passage.rank }} overall
+                      {% else %}Missed at K={{ report.top_k }}{% endif %}</li>
+                  {% endfor %}
+                </ul>
+              {% elif retrieval.expected_passage is defined %}
                 {% set passage = retrieval.expected_passage %}
                 <p>Expected passage: <strong>{{ passage.title }}</strong> &middot;
                   {% if passage.rank %}Rank {{ passage.rank }} overall

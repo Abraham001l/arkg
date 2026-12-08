@@ -51,11 +51,15 @@ def verified_labels(report):
                     with path.open("rb") as source:
                         if hashlib.file_digest(source, "sha256").hexdigest() == digest:
                             valid_sources.setdefault(name, set()).add(path)
-        return {
-            query_id: dict(label, resolved_paths=valid_sources[label["source_file"]])
-            for query_id, label in labels["queries"].items()
-            if label["source_file"] in valid_sources
-        }
+        verified = {}
+        for query_id, entries in labels["queries"].items():
+            passages = entries if isinstance(entries, list) else [entries]
+            if passages and all(label["source_file"] in valid_sources for label in passages):
+                verified[query_id] = [
+                    dict(label, resolved_paths=valid_sources[label["source_file"]])
+                    for label in passages
+                ]
+        return verified
     except (OSError, ValueError, KeyError, TypeError):
         return {}
 
@@ -77,19 +81,34 @@ def ranked_candidates(shards):
     return len(matches), unique
 
 
-def expected_passage_rank(query, label, candidates, k):
-    if (label is None or query.get("corpus_id") != label["corpus_id"] or
-            query.get("expected_title") != label["title"]):
-        return None
+def matches_passage(match, label, use_overlap):
+    if Path(match["doc_path"]).resolve() not in label["resolved_paths"]:
+        return False
+    start, length = label["byte_offset"], label["byte_length"]
+    match_start, match_length = match["byte_offset"], match["byte_length"]
+    if use_overlap:
+        overlap = min(start + length, match_start + match_length) - max(start, match_start)
+        return 2 * overlap >= min(length, match_length)
+    return 2 * start <= 2 * match_start + match_length < 2 * (start + length)
 
-    start = label["byte_offset"]
-    end = start + label["byte_length"]
-    rank = next((
-        position for position, match in enumerate(candidates[:k], start=1)
-        if (Path(match["doc_path"]).resolve() in label["resolved_paths"] and
-            2 * start <= 2 * match["byte_offset"] + match["byte_length"] < 2 * end)
-    ), None)
+
+def rank_passage(label, candidates, use_overlap):
+    rank = next((position for position, match in enumerate(candidates, start=1)
+                 if matches_passage(match, label, use_overlap)), None)
     return {"title": label["title"], "rank": rank}
+
+
+def summarize_evidence(questions, k):
+    return {
+        "k": k,
+        "judged": len(questions),
+        "hits": sum(bool(ranks) for ranks, _ in questions),
+        "mrr": mean(1 / min(ranks) if ranks else 0 for ranks, _ in questions) if questions else None,
+        "passages": sum(count for _, count in questions),
+        "found_passages": sum(len(ranks) for ranks, _ in questions),
+        "mean_recall": mean(len(ranks) / count for ranks, count in questions) if questions else None,
+        "all_evidence_hits": sum(len(ranks) == count for ranks, count in questions),
+    }
 
 
 def add_query_statistics(report):
@@ -97,8 +116,10 @@ def add_query_statistics(report):
     completed = [query for query in queries if "error" not in query and "response" in query]
     labels = verified_labels(report)
     top_k = report["top_k"]
+    use_overlap = Path(report["query_set"]).stem == "hotpotqa-subset-eval"
     rows = []
     expected = []
+    by_split = {}
     for query in completed:
         shards = query["response"]["results"]
         raw_count, candidates = ranked_candidates(shards)
@@ -111,10 +132,23 @@ def add_query_statistics(report):
             "shards_returned": len(shards),
             "top_similarity": candidates[0]["similarity"] if candidates else None,
         }
-        judged = expected_passage_rank(query, labels.get(query.get("id")), candidates, top_k)
-        if judged is not None:
-            results["expected_passage"] = judged
-            expected.append(judged["rank"])
+        passages = labels.get(query.get("id"), [])
+        if len(passages) == 1:
+            label = passages[0]
+            if (query.get("corpus_id") != label["corpus_id"] or
+                    query.get("expected_title") != label["title"]):
+                passages = []
+        if passages:
+            judged = [rank_passage(label, candidates[:top_k], use_overlap) for label in passages]
+            if len(judged) == 1:
+                results["expected_passage"] = judged[0]
+            else:
+                results["expected_passages"] = judged
+            ranks = [passage["rank"] for passage in judged if passage["rank"] is not None]
+            score = (ranks, len(judged))
+            expected.append(score)
+            if query.get("split"):
+                by_split.setdefault(query["split"], []).append(score)
         query["retrieval_statistics"] = results
         rows.append(results)
 
@@ -137,10 +171,12 @@ def add_query_statistics(report):
         "duplicate_spans": sum(row["matches"] - row["unique_spans"] for row in rows),
         "median_top_similarity": median(similarity) if similarity else None,
         "labeled_passages": {
-            "k": top_k,
-            "judged": len(expected),
-            "hits": sum(rank is not None for rank in expected),
-            "mrr": mean(1 / rank if rank is not None else 0 for rank in expected) if expected else None,
+            **summarize_evidence(expected, top_k),
+            "uses_overlap": use_overlap,
+            "splits": [
+                {"split": split, **summarize_evidence(scores, top_k)}
+                for split, scores in by_split.items()
+            ],
         },
     }
 

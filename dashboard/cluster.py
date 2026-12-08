@@ -16,7 +16,11 @@ LEGACY_SCRIPT_ROOT = Path("scripts/dashboard_slurm_control")
 if not SCRIPT_ROOT.is_dir():
     # The localhost dashboard can connect to an older Alien checkout over SSH.
     SCRIPT_ROOT = LEGACY_SCRIPT_ROOT
-QUERY_SET = Path("query_sets/hotpotqa-smoke.jsonl")
+DEFAULT_QUERY_SET = "hotpotqa-smoke"
+QUERY_SET_LABELS = {
+    DEFAULT_QUERY_SET: "HotpotQA smoke test",
+    "hotpotqa-subset-eval": "HotpotQA subset evaluation",
+}
 DEFAULT_BUILD = "build-SaYbIz"
 JOB_NAMES = {"build": "arkg-build", "query": "arkg-query"}
 ACTIVE = {"PENDING", "CONFIGURING", "RUNNING", "COMPLETING", "SUSPENDED", "RESIZING"}
@@ -112,7 +116,8 @@ def history():
 
 def query_options():
     script = SCRIPT_ROOT / "query_graph.sbatch"
-    adjustable = script.exists() and "# ARKG_QUERY_OPTIONS_V1" in script.read_text(encoding="utf-8")
+    script_source = script.read_text(encoding="utf-8") if script.exists() else ""
+    adjustable = "# ARKG_QUERY_OPTIONS_V1" in script_source
     builds = []
     build_ids = {path.parent.name for root in GRAPH_ROOTS
                  for path in root.glob("build-*/manifest.json")}
@@ -122,8 +127,15 @@ def query_options():
             manifest = read_json(path) if path else None
             if manifest:
                 builds.append({"id": build_id, "nodes": sum(s["node_count"] for s in manifest["shards"])})
-    count = sum(bool(line.strip()) for line in QUERY_SET.read_text(encoding="utf-8").splitlines())
-    return {"builds": builds, "count": count, "adjustable": adjustable, "default_build": DEFAULT_BUILD}
+    sets = []
+    for name, label in QUERY_SET_LABELS.items():
+        path = Path("query_sets") / f"{name}.jsonl"
+        if path.is_file() and (name == DEFAULT_QUERY_SET or "# ARKG_QUERY_SETS_V1" in script_source):
+            with path.open(encoding="utf-8") as source:
+                count = sum(bool(line.strip()) for line in source)
+            if count:
+                sets.append({"name": name, "label": label, "count": count})
+    return {"builds": builds, "query_sets": sets, "adjustable": adjustable, "default_build": DEFAULT_BUILD}
 
 
 def read_indices(path, count):
@@ -197,7 +209,7 @@ def details(kind, job_id):
     return data
 
 
-def submit(kind, build_id=DEFAULT_BUILD, count=6, top_k=3):
+def submit(kind, build_id=DEFAULT_BUILD, count=6, top_k=3, query_set=DEFAULT_QUERY_SET):
     import fcntl
 
     if kind == "build":
@@ -208,13 +220,17 @@ def submit(kind, build_id=DEFAULT_BUILD, count=6, top_k=3):
         script, args = "build_graph.sbatch", ["--time=00:10:00", str(SCRIPT_ROOT / "build_graph.sbatch")]
     elif kind == "query":
         options = query_options()
-        if (build_id not in {item["id"] for item in options["builds"]} or type(count) is not int
-                or type(top_k) is not int or not 1 <= count <= options["count"] or not 1 <= top_k <= 20):
-            raise ValueError("Choose an available graph, a valid query count, and a top-k between 1 and 20.")
+        selected = next((item for item in options["query_sets"] if item["name"] == query_set), None)
+        if (selected is None or build_id not in {item["id"] for item in options["builds"]}
+                or type(count) is not int or type(top_k) is not int
+                or not 1 <= count <= selected["count"] or not 1 <= top_k <= 20):
+            raise ValueError("Choose an available graph and query set, a valid count, and a top-k between 1 and 20.")
         script, args = "query_graph.sbatch", [str(SCRIPT_ROOT / "query_graph.sbatch")]
         if options["adjustable"]:
             args += [build_id, str(count), str(top_k)]
-        elif (build_id, count, top_k) != (DEFAULT_BUILD, options["count"], 3):
+            if query_set != DEFAULT_QUERY_SET:
+                args.append(query_set)
+        elif (build_id, count, top_k) != (DEFAULT_BUILD, selected["count"], 3):
             raise ValueError("This checkout currently supports only the default query settings.")
     else:
         raise ValueError("Invalid job type")

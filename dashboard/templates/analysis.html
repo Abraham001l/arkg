@@ -45,11 +45,22 @@
         {% else %}
           <p class="notice">No saved graphs are available on this checkout.</p>
         {% endif %}
-        <dl class="settings"><div><dt>Query set</dt><dd>HotpotQA smoke test</dd></div></dl>
+        {% if query_set %}
+          <label for="query_set">Query set</label>
+          <select name="query_set" id="query_set">
+            {% for entry in options.query_sets %}
+              <option value="{{ entry.name }}" data-count="{{ entry.count }}" {% if entry.name == query_set.name %}selected{% endif %}>
+                {{ entry.label }} ({{ entry.count }} questions)
+              </option>
+            {% endfor %}
+          </select>
+        {% else %}
+          <p class="notice">No query sets are available on this checkout.</p>
+        {% endif %}
         <div class="field-grid">
           <div>
             <label for="count">Number of questions</label>
-            <input type="number" name="count" id="count" min="1" max="{{ options.count }}" value="{{ count if options.adjustable else options.count }}" required {% if not options.adjustable %}readonly{% endif %}>
+            <input type="number" name="count" id="count" min="1" max="{{ query_set.count if query_set else 1 }}" value="{{ count }}" required {% if not options.adjustable %}readonly{% endif %}>
           </div>
           <div>
             <label for="top_k">Matches per shard</label>
@@ -59,7 +70,7 @@
         <p class="muted">{{ "Questions are taken in the same order for repeatable runs." if options.adjustable else "The connected checkout uses the fixed query script settings." }}</p>
       {% endif %}
       <div class="form-actions">
-        <button class="button" type="submit" {% if not building and not options.builds %}disabled{% endif %}>{{ "Start graph build" if building else "Start query test" }}</button>
+        <button class="button" type="submit" {% if not building and (not options.builds or not query_set) %}disabled{% endif %}>{{ "Start graph build" if building else "Start query test" }}</button>
         <a href="/">Cancel</a>
       </div>
     </form>
