@@ -1,0 +1,71 @@
+{% if data.report %}
+  {% set report = data.report %}
+  <section class="result-head">
+    <div>
+      <h2>Query results</h2>
+      <p class="muted"><span class="mono">{{ report.build_id }}</span> · {{ report.top_k }} matches per shard</p>
+    </div>
+    <a class="button" href="/query?build_id={{ report.build_id|urlencode }}&amp;count={{ report.query_count|default(report.queries|length) }}&amp;top_k={{ report.top_k }}">Run again with these settings</a>
+  </section>
+  <div class="metrics" aria-label="Query metrics">
+    <div class="metric"><span>Questions completed</span><strong>{{ report.queries|rejectattr("error", "defined")|list|length }}</strong></div>
+    <div class="metric"><span>Median latency</span><strong>{% if latency %}{{ "%.1f"|format(latency.median) }} <small>ms</small>{% else %}—{% endif %}</strong></div>
+    <div class="metric"><span>Slowest query</span><strong>{% if latency %}{{ "%.1f"|format(latency.max) }} <small>ms</small>{% else %}—{% endif %}</strong></div>
+    <div class="metric"><span>Query host startup</span><strong>{% if report.startup_seconds.query_host is defined %}{{ "%.2f"|format(report.startup_seconds.query_host) }} <small>s</small>{% else %}—{% endif %}</strong></div>
+  </div>
+  <section class="panel query-panel">
+    <header class="panel-heading">
+      <div><h2>Questions and matches</h2><p class="muted">Expand a question to see its ranked matches. Latency includes embedding and retrieval.</p></div>
+    </header>
+    {% for query in report.queries %}
+      {% set milliseconds = query.elapsed_seconds * 1000 %}
+      <details class="query-row">
+        <summary>
+          <span class="question">{{ query.text }}</span>
+          <span class="query-time">{% if query.error is defined %}Failed · {% endif %}{{ "%.1f"|format(milliseconds) }} ms</span>
+          {% if latency and latency.max > 0 and query.error is not defined %}
+            <span class="bar-track" aria-hidden="true"><span style="--pct: {{ (100 * milliseconds / latency.max)|round(2) }}%"></span></span>
+          {% endif %}
+        </summary>
+        <div class="query-content">
+          {% if query.error is defined %}<p class="notice notice-error">{{ query.error }}</p>{% endif %}
+          {% for shard in (query.response.results if query.response is defined else []) %}
+            <section>
+              {% if shard.error is defined %}
+                <p class="notice notice-error">{{ shard.error }}</p>
+              {% else %}
+                <h3>{{ shard.subgraph_path.split("/")[-1] }} <span class="muted">· Rank {{ shard.rank }}</span></h3>
+                <div class="table-scroll">
+                  <table>
+                    <thead><tr><th>Node</th><th>Cosine similarity</th><th>Source file</th><th>Offset</th><th>Length</th></tr></thead>
+                    <tbody>
+                    {% for match in shard.matches %}
+                      <tr><td>{{ match.node }}</td><td>{{ "%.4f"|format(match.similarity) }}</td>
+                        <td><span class="mono" title="{{ match.doc_path }}">{{ match.doc_path.split("/")[-1] }}</span></td>
+                        <td>{{ match.byte_offset }} B</td><td>{{ match.byte_length }} B</td></tr>
+                    {% else %}
+                      <tr><td colspan="5">No matches.</td></tr>
+                    {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+              {% endif %}
+            </section>
+          {% endfor %}
+        </div>
+      </details>
+    {% else %}
+      <p class="empty">The job ended before it recorded a query.</p>
+    {% endfor %}
+  </section>
+  <section class="panel padded">
+    <h2>Service startup</h2>
+    <dl class="settings">
+      {% for name, seconds in report.startup_seconds.items() %}
+        <div><dt>{{ name|replace("_", " ")|capitalize }}</dt><dd>{{ "%.3f"|format(seconds) }} s</dd></div>
+      {% endfor %}
+    </dl>
+  </section>
+{% else %}
+  <div class="notice">No query report was saved for this run.</div>
+{% endif %}

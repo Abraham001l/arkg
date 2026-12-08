@@ -47,7 +47,10 @@ wait_for_http() {
 
 # Internal entry point launched once per node by mpirun.
 if [[ ${1:-} == --rank ]]; then
-    bash scripts/run_llama_server.sh --n-gpu-layers 99 &
+    ./llama.cpp/build/bin/llama-server \
+        --model ./models/bge-small-en-v1.5-q8_0.gguf \
+        --embedding --host 127.0.0.1 --port 8080 --parallel 8 \
+        --n-gpu-layers 99 &
     server_pids+=("$!")
     wait_for_http http://127.0.0.1:8080/health "$!"
     ./build/arkg_builder "$2" "$3"
@@ -59,8 +62,11 @@ if [[ $# != 0 || -z ${SLURM_JOB_ID:-} || $(hostname -s) != alien1 ]]; then
     exit 1
 fi
 
-source_root="$PWD/storage/full_hotpotqa_rawdata"
-graph_root="$PWD/storage/.arkg-graphs"
+source_root="$PWD/datasets/hotpotqa_smoke"
+if [[ ! -d $source_root ]]; then
+    source_root="$PWD/storage/full_hotpotqa_rawdata"
+fi
+graph_root="$PWD/graph_builds"
 if [[ ! -d $source_root || -z $(find "$source_root" -type f -name '*.txt' -print -quit) ]]; then
     echo "No input text files found in $source_root" >&2
     exit 1
@@ -81,5 +87,5 @@ server_pids+=("$!")
 wait_for_http "$graph_url/crawl_dir" "$!"
 
 mpirun --mca osc '^ucx' -np 2 --map-by ppr:1:node --bind-to none \
-    bash "$PWD/scripts/dashboard_slurm_control/build_graph.sbatch" \
+    bash "$PWD/dashboard/scripts/build_graph.sbatch" \
     --rank "$source_url" "$graph_url"

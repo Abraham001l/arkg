@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}ARKG Experiments{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='dashboard.css') }}">
+  <script src="{{ url_for('static', path='dashboard.js') }}" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span> ARKG <span class="brand-divider"></span><span class="brand-subtitle">Experiments</span></a>
+      <nav aria-label="Main navigation">
+        <a href="/" {% if page == "home" %}aria-current="page"{% endif %}>Home</a>
+        <a href="/build" {% if page == "build" %}aria-current="page"{% endif %}>Graph Builds</a>
+        <a href="/query" {% if page == "query" %}aria-current="page"{% endif %}>Query Tests</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main" class="main">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

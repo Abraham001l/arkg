@@ -16,4 +16,21 @@
 /test_folder_space/
 
 # local datasets and generated graph builds
+/datasets/*
+!/datasets/.gitkeep
+/graph_builds/*
+!/graph_builds/.gitkeep
+
+# local query sets
+/query_sets/*
+!/query_sets/.gitkeep
+
+# local reports, environments, and legacy data
 /storage/
+
+# generated Slurm logs
+/arkg-build-*.log
+/arkg-query-*.log
+
+# Python bytecode
+__pycache__/

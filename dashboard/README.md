@@ -1,0 +1,62 @@
+# ARKG dashboard
+
+The dashboard has three views: Home with separate build and query histories,
+Graph Build Analysis, and Query Analysis. Each analysis page can start a new
+job or show the results of an existing job at its own URL.
+
+## Open on localhost
+
+From the repository root, use an existing Python environment or create one:
+
+```bash
+python3 -m venv storage/.dashboard-venv
+source storage/.dashboard-venv/bin/activate
+python -m pip install -r dashboard/requirements.txt
+ARKG_DASHBOARD_SSH=abraham01cyb@alien1 python -B -m uvicorn app:app \
+    --app-dir dashboard --host 127.0.0.1 --port 8765
+```
+
+Open http://127.0.0.1:8765. SSH mode requires an already trusted SSH host key
+and key-based authentication to the Alien checkout at `~/work/arkg`. If the keys
+are available through Windows OpenSSH, set `ARKG_DASHBOARD_SSH_BIN=ssh.exe`.
+To run on the Slurm login node itself, omit `ARKG_DASHBOARD_SSH` and use the
+same loopback bind. Keep the dashboard on loopback during local development.
+
+If you prefer PowerShell and already have `uv` installed, run the same app
+with Windows OpenSSH:
+
+```powershell
+$dashboardPath = '\\wsl.localhost\Ubuntu\home\abrah\projects\arkg\dashboard'
+$dashboardEnv = Join-Path $env:LOCALAPPDATA 'arkg-dashboard-venv'
+uv venv $dashboardEnv --python 3.12
+$dashboardPython = Join-Path $dashboardEnv 'Scripts\python.exe'
+uv pip install --python $dashboardPython -r (Join-Path $dashboardPath 'requirements.txt')
+$env:ARKG_DASHBOARD_SSH = 'abraham01cyb@alien1'
+& $dashboardPython -B -m uvicorn app:app --app-dir $dashboardPath --host 127.0.0.1 --port 8765
+```
+
+## What the controls run
+
+- **Build new graph** uses the existing three-part HotpotQA preset from
+  `datasets/hotpotqa_smoke/` and saves graphs in `graph_builds/`. The
+  dashboard rejects larger inputs for this preset because the graph builder
+  uses a dense matrix.
+- **New query test** uses the local `query_sets/hotpotqa-smoke.jsonl` file.
+  Place it on the Slurm checkout before running a query test. With the updated
+  script on the Slurm checkout, the form accepts any available build, the
+  number of questions, and the number of matches per shard. A checkout with
+  the older script exposes its fixed smoke-test settings.
+- The histories show up to 30 jobs of each type from the last 90 days. Slurm
+  status refreshes while a run is active. Graph statistics come from the
+  manifest and each shard's CSR files. Detailed connectivity is skipped for
+  shards over 100,000 nodes or 2 million neighbor entries.
+- Build results show the Slurm runtime. Query reports distinguish host startup
+  from per-query latency, which includes embedding and retrieval. Existing
+  query reports stay in `storage/query-runs/` on the Slurm side.
+
+All question sets live in `query_sets/`. Put full input datasets in
+`datasets/` and keep the three-part smoke dataset in its own subfolder.
+Git tracks only the folder placeholders in `query_sets/`, `datasets/`, and
+`graph_builds/`. During the transition, existing graphs in
+`storage/.arkg-graphs/` and the old three-part input in
+`storage/full_hotpotqa_rawdata/` remain readable.

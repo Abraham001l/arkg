@@ -1,0 +1,48 @@
+{% if data.manifest %}
+  <section class="result-head">
+    <div>
+      <h2>Saved graph</h2>
+      <p class="mono muted">{{ data.manifest.build_id }}</p>
+    </div>
+    <a class="button" href="/query?build_id={{ data.manifest.build_id|urlencode }}">Test queries on this graph</a>
+  </section>
+  <div class="metrics" aria-label="Build metrics">
+    <div class="metric"><span>Slurm runtime</span><strong>{{ data.job.elapsed if data.job.elapsed is not none else "—" }}{% if data.job.elapsed is not none %} <small>s</small>{% endif %}</strong></div>
+    <div class="metric"><span>Source files</span><strong>{{ "{:,}".format(totals.document_count) }}</strong></div>
+    <div class="metric"><span>Graph nodes</span><strong>{{ "{:,}".format(totals.node_count) }}</strong></div>
+    <div class="metric"><span>Undirected edges</span><strong>{{ "{:,}".format(totals.edges) }}</strong></div>
+  </div>
+  <section class="panel table-panel">
+    <header class="panel-heading"><h2>Graph structure by shard</h2></header>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Shard</th><th>Nodes</th><th>Edges</th><th>Density</th><th>Avg. degree</th><th>Isolates</th><th>Components</th><th>Largest component</th></tr></thead>
+        <tbody>
+        {% for shard in data.shards %}
+          <tr><th scope="row" class="mono">{{ shard.id }}</th>
+            <td>{{ "{:,}".format(shard.node_count) }}</td>
+            <td>{{ "{:,}".format(shard.edges) }}</td>
+            <td>{{ "%.3f"|format(shard.density * 100) }}%</td>
+            <td>{{ "%.2f"|format(shard.average_degree) }}</td>
+            <td>{{ shard.isolates if shard.isolates is not none else "—" }}</td>
+            <td>{{ shard.components if shard.components is not none else "—" }}</td>
+            <td>{{ "%.1f%%"|format(shard.largest_component_pct) if shard.largest_component_pct is not none else "—" }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="panel-note">Density is the share of possible edges present. Connectivity is measured within each shard.</p>
+  </section>
+  <section class="panel padded">
+    <h2>Build configuration</h2>
+    <dl class="settings">
+      <div><dt>Embedding model</dt><dd class="mono">{{ data.manifest.embedding_model }}</dd></div>
+      <div><dt>Cosine threshold</dt><dd>{{ "%.3g"|format(data.manifest.threshold) }}</dd></div>
+      <div><dt>Shards</dt><dd>{{ data.shards|length }}</dd></div>
+    </dl>
+    <p class="muted">This job recorded total Slurm runtime. Timings for individual build phases are not available.</p>
+  </section>
+{% else %}
+  <div class="notice">No graph manifest was saved for this run.</div>
+{% endif %}

@@ -1,5 +1,7 @@
+import argparse
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -65,10 +67,10 @@ def wait_until_ready(process, name, url, expected_status=200):
     raise TimeoutError(f"{name} did not become ready within {STARTUP_TIMEOUT} seconds")
 
 
-def submit_query(query_url, text):
+def submit_query(query_url, text, top_k):
     request = Request(
         f"{query_url}/query/text",
-        data=json.dumps({"text": text, "top_k": TOP_K}).encode("utf-8"),
+        data=json.dumps({"text": text, "top_k": top_k}).encode("utf-8"),
         headers={"Content-Type": "application/json"},
     )
     try:
@@ -80,13 +82,13 @@ def submit_query(query_url, text):
         raise RuntimeError(f"HTTP {error.code}: {message}") from error
 
 
-def run_queries(queries, query_url, records):
+def run_queries(queries, query_url, records, top_k):
     for query in queries:
         record = dict(query)
         records.append(record)
         start = time.perf_counter()
         try:
-            result = submit_query(query_url, query["text"])
+            result = submit_query(query_url, query["text"], top_k)
             record["response"] = result
             shards = result["results"]
             if not shards or any("error" in shard for shard in shards):
@@ -98,21 +100,33 @@ def run_queries(queries, query_url, records):
             record["elapsed_seconds"] = time.perf_counter() - start
 
 
-def run_experiment(run_dir, host_ip, report):
-    graph_root = Path("storage/.arkg-graphs")
-    manifest_path = graph_root / BUILD_ID / "manifest.json"
+def run_experiment(run_dir, host_ip, report, build_id, count, top_k):
+    if not re.fullmatch(r"build-[A-Za-z0-9]+", build_id):
+        raise ValueError("Invalid graph build ID")
+    if not 1 <= top_k <= 20:
+        raise ValueError("top-k must be between 1 and 20")
+    graph_root = Path("graph_builds")
+    manifest_path = graph_root / build_id / "manifest.json"
+    legacy_root = Path("storage/.arkg-graphs")
+    legacy_manifest = legacy_root / build_id / "manifest.json"
+    if not manifest_path.is_file() and legacy_manifest.is_file():
+        graph_root, manifest_path = legacy_root, legacy_manifest
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     report["embedding_model"] = manifest["embedding_model"]
     with QUERY_SET.open(encoding="utf-8") as source:
         queries = [json.loads(line) for line in source if line.strip()]
     if not queries:
         raise ValueError(f"No queries found in {QUERY_SET}")
+    if count is not None:
+        if not 1 <= count <= len(queries):
+            raise ValueError(f"Query count must be between 1 and {len(queries)}")
+        queries = queries[:count]
     report["query_count"] = len(queries)
 
     graph_url = f"http://{host_ip}:{GRAPH_PORT}"
     source_url = f"http://{host_ip}:18084"
     query_url = f"http://127.0.0.1:{QUERY_PORT}"
-    manifest_query = urlencode({"path": f"{BUILD_ID}/manifest.json"})
+    manifest_query = urlencode({"path": f"{build_id}/manifest.json"})
 
     with ExitStack() as services:
         start = time.perf_counter()
@@ -123,7 +137,10 @@ def run_experiment(run_dir, host_ip, report):
 
         start = time.perf_counter()
         embedding_host = start_service(services, run_dir, "llama-server", [
-            "bash", "scripts/run_llama_server.sh", "--n-gpu-layers", "99", "--threads", "4",
+            "./llama.cpp/build/bin/llama-server",
+            "--model", "./models/bge-small-en-v1.5-q8_0.gguf",
+            "--embedding", "--host", "127.0.0.1", "--port", "8080", "--parallel", "8",
+            "--n-gpu-layers", "99", "--threads", "4",
         ])
         wait_until_ready(embedding_host, "llama-server", f"{EMBEDDING_URL}/health")
         report["startup_seconds"]["embedding_server"] = time.perf_counter() - start
@@ -132,37 +149,40 @@ def run_experiment(run_dir, host_ip, report):
         query_host = start_service(services, run_dir, "arkg-host", [
             "mpirun", "--mca", "osc", "^ucx", "-np", "2",
             "--host", "alien1,alien2", "--map-by", "ppr:1:node", "--bind-to", "none",
-            "./build/arkg_host", graph_url, source_url, str(QUERY_PORT), BUILD_ID, EMBEDDING_URL,
+            "./build/arkg_host", graph_url, source_url, str(QUERY_PORT), build_id, EMBEDDING_URL,
         ])
         # The listener starts after all shards are loaded. GET / has no route.
         wait_until_ready(query_host, "arkg-host", query_url + "/", expected_status=404)
         report["startup_seconds"]["query_host"] = time.perf_counter() - start
 
-        run_queries(queries, query_url, report["queries"])
+        run_queries(queries, query_url, report["queries"], top_k)
 
 
-def main(host_ip):
+def main(host_ip, build_id=BUILD_ID, count=None, top_k=TOP_K):
     job_id = os.environ["SLURM_JOB_ID"]
     run_dir = Path("storage/query-runs") / job_id
     run_dir.mkdir(parents=True)
     report = {
         "job_id": job_id,
-        "build_id": BUILD_ID,
+        "build_id": build_id,
         "query_set": str(QUERY_SET),
-        "top_k": TOP_K,
+        "top_k": top_k,
+        "requested_query_count": count,
         "status": "failed",
         "startup_seconds": {},
         "queries": [],
     }
     try:
-        run_experiment(run_dir, host_ip, report)
+        run_experiment(run_dir, host_ip, report, build_id, count, top_k)
         report["status"] = "completed"
     except (Exception, KeyboardInterrupt) as error:
         report["error"] = str(error) or type(error).__name__
         print(f"Query run failed: {report['error']}", file=sys.stderr)
     finally:
         path = run_dir / "report.json"
-        path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        temporary = run_dir / ".report.json.tmp"
+        temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        temporary.replace(path)
         print(f"Query report: {path}")
     return 0 if report["status"] == "completed" else 1
 
@@ -173,4 +193,10 @@ def handle_sigterm(signum, frame):
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, handle_sigterm)
-    sys.exit(main(sys.argv[1]))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("host_ip")
+    parser.add_argument("build_id", nargs="?", default=BUILD_ID)
+    parser.add_argument("count", type=int, nargs="?")
+    parser.add_argument("top_k", type=int, nargs="?", default=TOP_K)
+    args = parser.parse_args()
+    sys.exit(main(args.host_ip, args.build_id, args.count, args.top_k))

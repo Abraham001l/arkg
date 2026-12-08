@@ -1,0 +1,28 @@
+{% macro status_badge(state, active_states) %}
+  {% set color = "success" if state == "COMPLETED" else ("active" if state in active_states else "failure") %}
+  <span class="status {{ color }}"><span aria-hidden="true"></span>{{ "Queued" if state == "PENDING" else state|replace("_", " ")|title }}</span>
+{% endmacro %}
+
+{% macro run_list(rows, kind, active_states) %}
+  {% if rows %}
+    <ul class="run-list">
+      {% for run in rows %}
+        <li>
+          <a class="run-link" href="/{{ kind }}/{{ run.id }}">
+            <span class="run-summary">
+              <strong>{{ "Build" if kind == "build" else "Query test" }} {{ run.id }}</strong>
+              <span class="muted run-subtitle">{{ run.build_id or ("HotpotQA smoke test" if kind == "build" else "Waiting for results") }}</span>
+              <span class="run-date">{{ run.submitted|replace("T", " ") }}</span>
+            </span>
+            <span class="run-state">
+              {{ status_badge(run.state, active_states) }}
+              {% if run.elapsed is not none %}<span class="run-date">{{ run.elapsed }} s</span>{% endif %}
+            </span>
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <div class="empty">No {{ "graph builds" if kind == "build" else "query tests" }} in the last 90 days.</div>
+  {% endif %}
+{% endmacro %}

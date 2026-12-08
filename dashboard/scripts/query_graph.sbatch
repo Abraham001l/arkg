@@ -14,12 +14,14 @@
 set -euo pipefail
 cd -- "$HOME/work/arkg"
 
-if [[ $# != 0 || -z ${SLURM_JOB_ID:-} || $(hostname -s) != alien1 ]]; then
+# ARKG_QUERY_OPTIONS_V1
+if [[ ( $# != 0 && $# != 3 ) || -z ${SLURM_JOB_ID:-} || $(hostname -s) != alien1 ]]; then
     echo "Submit this job with sbatch from the ARKG checkout on alien1." >&2
+    echo "Optional arguments: <build_id> <query_count> <top_k>" >&2
     exit 1
 fi
 
 export PATH="$HOME/.local/openmpi-5.0.10/bin:$PATH"
 export LD_LIBRARY_PATH="$HOME/.local/openmpi-5.0.10/lib:$HOME/.local/openblas/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-exec python3 -B scripts/dashboard_slurm_control/run_query_experiment.py "$(tailscale ip -4)"
+exec python3 -B dashboard/scripts/run_query_experiment.py "$(tailscale ip -4)" "$@"

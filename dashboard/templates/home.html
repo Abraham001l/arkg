@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_run_list.html" import run_list %}
+{% block content %}
+  <div class="page-heading">
+    <h1>ARKG Experiments</h1>
+    <p>Build graphs from research datasets and see how they perform on a set of questions.</p>
+  </div>
+
+  {% if error %}
+    <div class="notice notice-error" role="alert">
+      <strong>Could not load Slurm history</strong>
+      <p>{{ error }}</p>
+    </div>
+  {% endif %}
+
+  <div class="history-grid">
+    {% for kind, title, action in (("build", "Graph Builds", "Build new graph"), ("query", "Query Tests", "New query test")) %}
+    <section class="panel history-panel" aria-labelledby="{{ kind }}-title">
+      <header class="panel-heading">
+        <h2 id="{{ kind }}-title">{{ title }}</h2>
+        <a class="button" href="/{{ kind }}">{{ action }}</a>
+      </header>
+      {% if error %}
+        <div class="empty">History unavailable.</div>
+      {% else %}
+        {{ run_list(histories[kind], kind, active_states) }}
+      {% endif %}
+    </section>
+    {% endfor %}
+  </div>
+  {% if histories.build|selectattr("state", "in", active_states)|list or histories.query|selectattr("state", "in", active_states)|list %}<div hidden data-refresh-ms="5000"></div>{% endif %}
+{% endblock %}

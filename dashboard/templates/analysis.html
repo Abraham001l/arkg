@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% from "_run_list.html" import status_badge %}
+{% set building = page == "build" %}
+{% set title = "Graph Build Analysis" if building else "Query Analysis" %}
+{% block title %}{{ title }} · ARKG{% endblock %}
+{% block content %}
+  <a class="back-link" href="/">All runs</a>
+  <div class="page-heading page-heading-split">
+    <div>
+      <h1>{{ title }}</h1>
+      {% if form %}<p>{{ "Choose the input for a new graph build." if building else "Run a set of questions against a saved graph." }}</p>{% endif %}
+      {% if data %}<p>Job {{ data.job.id }}{% if data.job.submitted %} · {{ data.job.submitted|replace("T", " ") }}{% endif %}</p>{% endif %}
+    </div>
+    {% if data %}{{ status_badge(data.job.state, active_states) }}{% endif %}
+  </div>
+
+  {% if unavailable %}
+    <div class="notice notice-error" role="alert">{{ unavailable }}</div>
+  {% elif form %}
+    {% if error %}<div class="notice notice-error" role="alert">{{ error }}</div>{% endif %}
+    <form class="panel form-panel" method="post" action="/{{ page }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if building %}
+        <h2>Build settings</h2>
+        <dl class="settings">
+          <div><dt>Dataset</dt><dd>HotpotQA smoke test · 3 text parts</dd></div>
+          <div><dt>Chunking</dt><dd>Fixed, up to 512 UTF-8 bytes</dd></div>
+          <div><dt>Embedding model</dt><dd>BGE-small English v1.5</dd></div>
+          <div><dt>Cosine threshold</dt><dd>0.8</dd></div>
+          <div><dt>Workers</dt><dd>2 MPI ranks · one per Alien node</dd></div>
+        </dl>
+        <p class="muted">These settings come from the current build script.</p>
+      {% else %}
+        <h2>Query settings</h2>
+        {% if options.builds %}
+          <label for="build_id">Saved graph</label>
+          <select name="build_id" id="build_id" required>
+            {% if build_id not in options.builds|map(attribute="id")|list %}
+              <option value="" selected disabled>Choose an available graph</option>
+            {% endif %}
+            {% for build in options.builds %}
+              <option value="{{ build.id }}" {% if build.id == build_id %}selected{% endif %}>{{ build.id }} · {{ "{:,}".format(build.nodes) }} nodes</option>
+            {% endfor %}
+          </select>
+        {% else %}
+          <p class="notice">No saved graphs are available on this checkout.</p>
+        {% endif %}
+        <dl class="settings"><div><dt>Query set</dt><dd>HotpotQA smoke test</dd></div></dl>
+        <div class="field-grid">
+          <div>
+            <label for="count">Number of questions</label>
+            <input type="number" name="count" id="count" min="1" max="{{ options.count }}" value="{{ count if options.adjustable else options.count }}" required {% if not options.adjustable %}readonly{% endif %}>
+          </div>
+          <div>
+            <label for="top_k">Matches per shard</label>
+            <input type="number" name="top_k" id="top_k" min="1" max="20" value="{{ top_k if options.adjustable else 3 }}" required {% if not options.adjustable %}readonly{% endif %}>
+          </div>
+        </div>
+        <p class="muted">{{ "Questions are taken in the same order for repeatable runs." if options.adjustable else "The connected checkout uses the fixed query script settings." }}</p>
+      {% endif %}
+      <div class="form-actions">
+        <button class="button" type="submit" {% if not building and not options.builds %}disabled{% endif %}>{{ "Start graph build" if building else "Start query test" }}</button>
+        <a href="/">Cancel</a>
+      </div>
+    </form>
+  {% elif data.job.state in active_states %}
+    <section class="panel pending" data-refresh-ms="5000">
+      <h2>{{ "Waiting for cluster resources" if data.job.state == "PENDING" else "Experiment in progress" }}</h2>
+      <p>This page checks for updated status every five seconds. You can come back to this link any time.</p>
+    </section>
+  {% else %}
+    {% if data.job.state != "COMPLETED" %}
+      <div class="notice notice-error" role="alert"><strong>This run didn’t complete.</strong>{% if data.report and data.report.error %}<p>{{ data.report.error }}</p>{% endif %}</div>
+    {% endif %}
+    {% if building %}
+      {% include "_build_results.html" %}
+    {% else %}
+      {% include "_query_results.html" %}
+    {% endif %}
+    {% if data.log %}
+      <details class="panel log-panel"><summary>Job log</summary><pre>{{ data.log }}</pre></details>
+    {% endif %}
+  {% endif %}
+{% endblock %}
