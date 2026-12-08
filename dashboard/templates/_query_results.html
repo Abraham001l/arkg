@@ -10,6 +10,7 @@
 {%- endmacro %}
 {% if data.report %}
   {% set report = data.report %}
+  {% set stats = report.query_statistics|default(none) %}
   <section class="result-head">
     <div>
       <h2>Query results</h2>
@@ -23,6 +24,9 @@
     <div class="metric"><span>Slowest query</span><strong>{% if latency %}{{ "%.1f"|format(latency.max) }} <small>ms</small>{% else %}—{% endif %}</strong></div>
     <div class="metric"><span>Query host startup</span><strong>{% if report.startup_seconds.query_host is defined %}{{ "%.2f"|format(report.startup_seconds.query_host) }} <small>s</small>{% else %}—{% endif %}</strong></div>
   </div>
+  {% if stats %}
+    {% include "_query_statistics.html" %}
+  {% endif %}
   {% if query_timing or report.queries_elapsed_seconds is defined %}
     <section class="panel table-panel">
       <header class="panel-heading">
@@ -61,6 +65,22 @@
         </summary>
         <div class="query-content">
           {% if query.error is defined %}<p class="notice notice-error">{{ query.error }}</p>{% endif %}
+          {% if query.retrieval_statistics is defined %}
+            {% set retrieval = query.retrieval_statistics %}
+            <section>
+              <h3>Retrieval coverage</h3>
+              <p>{{ retrieval.unique_spans }} unique spans from {{ retrieval.source_files }} files
+                &middot; {{ retrieval.shards_with_matches }}/{{ retrieval.shards_returned }} shards returned matches
+                &middot; {{ "{:,}".format(retrieval.source_bytes) }} source bytes</p>
+              {% if retrieval.expected_passage is defined %}
+                {% set passage = retrieval.expected_passage %}
+                <p>Expected passage: <strong>{{ passage.title }}</strong> &middot;
+                  {% if passage.rank %}Rank {{ passage.rank }} overall
+                  {% else %}Missed at K={{ report.top_k }}{% endif %}
+                </p>
+              {% endif %}
+            </section>
+          {% endif %}
           {% set server = query.server_timing_seconds|default({}) %}
           {% set coordinator = query.response.coordinator_timing_seconds|default({}) if query.response is defined else {} %}
           {% if server or coordinator %}

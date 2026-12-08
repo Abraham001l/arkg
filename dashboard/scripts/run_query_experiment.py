@@ -12,6 +12,11 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+if __package__:
+    from .query_statistics import add_query_statistics, write_query_report
+else:
+    from query_statistics import add_query_statistics, write_query_report
+
 
 BUILD_ID = "build-SaYbIz"
 QUERY_SET = Path("query_sets/hotpotqa-smoke.jsonl")
@@ -197,9 +202,8 @@ def main(host_ip, build_id=BUILD_ID, count=None, top_k=TOP_K):
         print(f"Query run failed: {report['error']}", file=sys.stderr)
     finally:
         path = run_dir / "report.json"
-        temporary = run_dir / ".report.json.tmp"
-        temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        temporary.replace(path)
+        add_query_statistics(report)
+        write_query_report(path, report)
         print(f"Query report: {path}")
     return 0 if report["status"] == "completed" else 1
 

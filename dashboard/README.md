@@ -62,8 +62,18 @@ $env:ARKG_DASHBOARD_SSH = 'abraham01cyb@alien1'
 - Query reports distinguish host startup from per-query latency, which includes
   embedding and retrieval. New runs also show query batch elapsed time,
   embedding request time, query slot wait, distributed retrieval, and
-  per-shard search and packing. The report and service logs live in
+  per-shard search and packing. Query Analysis also shows observed p95,
+  sequential batch throughput, and retrieval coverage. If a matching
+  query-set judgments sidecar is present, the report scores Hit@K and MRR@K
+  against verified expected passage byte ranges. Scoring uses the deduplicated
+  top K returned spans across shards, where K is the configured per-shard limit.
+  The report and service logs live in
   `query_reports/<job_id>/`, and the Slurm log is `query_reports/<job_id>.log`.
+  To compute statistics from an existing report, run
+  `python3 -B dashboard/scripts/query_statistics.py <job_id>` on the Slurm node.
+  The optional smoke judgments file lives at
+  `query_sets/hotpotqa-smoke.judgments.json` outside Git. It maps each labeled
+  question to one passage and records SHA-256 digests of the packed source files.
 
 All question sets live in `query_sets/`. Put full input datasets in
 `datasets/` and keep the three-part smoke dataset in its own subfolder.

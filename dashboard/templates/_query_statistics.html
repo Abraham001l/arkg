@@ -1,0 +1,48 @@
+<div class="history-grid">
+  <section class="panel padded">
+    <h2>Batch performance</h2>
+    <dl class="settings">
+      <div><dt>Questions attempted</dt><dd>{{ stats.attempted }} of {{ stats.requested }}</dd></div>
+      <div><dt>Failed questions</dt><dd>{{ stats.failed }}</dd></div>
+      {% if stats.p95_latency_seconds is not none %}
+        <div><dt>Observed p95 latency</dt><dd>{{ query_duration(stats.p95_latency_seconds * 1000) }}</dd></div>
+        <div><dt>Successful latency samples</dt><dd>{{ stats.latency_samples }}</dd></div>
+      {% endif %}
+      {% if stats.completed_queries_per_second is not none %}
+        <div><dt>Completed questions per second</dt><dd>{{ "%.2f"|format(stats.completed_queries_per_second) }}</dd></div>
+      {% endif %}
+    </dl>
+    <p class="muted">Questions run one at a time. Throughput covers the query batch after startup.
+    {% if 0 < stats.latency_samples < 20 %} With fewer than 20 samples, nearest-rank p95 equals the slowest timed question.{% endif %}</p>
+  </section>
+  <section class="panel padded">
+    <h2>Retrieval coverage</h2>
+    <dl class="settings">
+      <div><dt>Questions with matches</dt><dd>{{ stats.queries_with_matches }} of {{ stats.completed }}</dd></div>
+      <div><dt>Questions without matches</dt><dd>{{ stats.queries_without_matches }}</dd></div>
+      {% if stats.mean_matches is not none %}
+        <div><dt>Mean matches per question</dt><dd>{{ "%.2f"|format(stats.mean_matches) }}</dd></div>
+        <div><dt>Mean source files per question</dt><dd>{{ "%.2f"|format(stats.mean_source_files) }}</dd></div>
+        <div><dt>Repeated byte spans</dt><dd>{{ stats.duplicate_spans }}</dd></div>
+      {% endif %}
+      {% if stats.median_top_similarity is not none %}
+        <div><dt>Median best cosine similarity</dt><dd>{{ "%.4f"|format(stats.median_top_similarity) }}</dd></div>
+      {% endif %}
+    </dl>
+    <p class="muted">Coverage describes the returned candidates. Cosine similarity measures embedding closeness.</p>
+  </section>
+</div>
+{% set labeled = stats.labeled_passages %}
+<section class="panel padded">
+  <h2>Expected-passage retrieval</h2>
+  {% if labeled.judged %}
+    <dl class="settings">
+      <div><dt>Questions scored</dt><dd>{{ labeled.judged }} of {{ stats.completed }} completed</dd></div>
+      <div><dt>Hit@{{ labeled.k }}</dt><dd>{{ labeled.hits }}/{{ labeled.judged }} &middot; {{ "%.1f%%"|format(100 * labeled.hits / labeled.judged) }}</dd></div>
+      <div><dt>MRR@{{ labeled.k }}</dt><dd>{{ "%.3f"|format(labeled.mrr) }}</dd></div>
+    </dl>
+    <p class="muted">Scores use the top {{ labeled.k }} unique returned spans across all shards, ranked by cosine similarity. A hit means a returned span's midpoint falls inside the labeled passage. MRR gives more credit to earlier hits.</p>
+  {% else %}
+    <p class="muted">Expected-passage scores are unavailable for this build and query set.</p>
+  {% endif %}
+</section>
