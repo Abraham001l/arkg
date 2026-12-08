@@ -1,6 +1,11 @@
+{% macro query_duration(milliseconds) -%}
+  {%- if milliseconds >= 1 -%}{{ "%.3f"|format(milliseconds) }} ms
+  {%- else -%}{{ "%.2f"|format(milliseconds * 1000) }} &micro;s
+  {%- endif -%}
+{%- endmacro %}
 {% macro timing_row(label, seconds) -%}
   {%- if seconds is defined -%}
-    <tr><th scope="row">{{ label }}</th><td>{{ "%.3f"|format(seconds * 1000) }} ms</td></tr>
+    <tr><th scope="row">{{ label }}</th><td>{{ query_duration(seconds * 1000) }}</td></tr>
   {%- endif -%}
 {%- endmacro %}
 {% if data.report %}
@@ -32,7 +37,7 @@
             <thead><tr><th scope="col">Server phase</th><th scope="col">Median</th><th scope="col">Questions timed</th></tr></thead>
             <tbody>
               {% for phase in query_timing %}
-                <tr><th scope="row">{{ phase.label }}</th><td>{{ "%.3f"|format(phase.median_ms) }} ms</td><td>{{ phase.samples }}</td></tr>
+                <tr><th scope="row">{{ phase.label }}</th><td>{{ query_duration(phase.median_ms) }}</td><td>{{ phase.samples }}</td></tr>
               {% endfor %}
             </tbody>
           </table>
@@ -83,7 +88,7 @@
               {% else %}
                 <h3>{{ shard.subgraph_path.split("/")[-1] }} <span class="muted">· Rank {{ shard.rank }}</span>
                   {% if shard.search_and_pack_seconds is defined %}
-                    <span class="query-time">{{ "%.3f"|format(shard.search_and_pack_seconds * 1000) }} ms search and packing</span>
+                    <span class="query-time">{{ query_duration(shard.search_and_pack_seconds * 1000) }} search and packing</span>
                   {% endif %}
                 </h3>
                 <div class="table-scroll">
