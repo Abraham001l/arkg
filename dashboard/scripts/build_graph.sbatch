@@ -8,7 +8,7 @@
 #SBATCH --cpus-per-task=24
 #SBATCH --gres=gpu:rtx_5070:1
 #SBATCH --time=02:00:00
-#SBATCH --output=arkg-build-%j.log
+#SBATCH --output=build_reports/%j.log
 
 set -euo pipefail
 cd -- "$HOME/work/arkg"

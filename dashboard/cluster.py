@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 GRAPH_ROOTS = (Path("graph_builds"), Path("storage/.arkg-graphs"))
-RUN_ROOT = Path("storage/query-runs")
+REPORT_ROOTS = {"build": Path("build_reports"), "query": Path("query_reports")}
 SCRIPT_ROOT = Path("dashboard/scripts")
 LEGACY_SCRIPT_ROOT = Path("scripts/dashboard_slurm_control")
 if not SCRIPT_ROOT.is_dir():
@@ -38,7 +38,7 @@ def read_json(path):
 
 
 def read_log(kind, job_id):
-    path = Path(f"arkg-{kind}-{job_id}.log")
+    path = REPORT_ROOTS[kind] / f"{job_id}.log"
     try:
         with path.open("rb") as stream:
             stream.seek(max(0, path.stat().st_size - 16_384))
@@ -48,7 +48,7 @@ def read_log(kind, job_id):
 
 
 def recorded_build(job_id):
-    path = Path(f"arkg-build-{job_id}.log")
+    path = REPORT_ROOTS["build"] / f"{job_id}.log"
     try:
         with path.open(encoding="utf-8", errors="replace") as stream:
             for line in stream:
@@ -103,7 +103,7 @@ def history():
         if kind == "build":
             job["build_id"] = recorded_build(job["id"])
         else:
-            report = read_json(RUN_ROOT / job["id"] / "report.json") or {}
+            report = read_json(REPORT_ROOTS[kind] / job["id"] / "report.json") or {}
             job["build_id"] = report.get("build_id")
             job["query_count"] = report.get("query_count")
         sections[kind].append(job)
@@ -189,7 +189,7 @@ def details(kind, job_id):
             data["manifest"] = manifest
             data["shards"] = [shard_statistics(path.parent, s) for s in manifest["shards"]]
     else:
-        data["report"] = read_json(RUN_ROOT / job_id / "report.json")
+        data["report"] = read_json(REPORT_ROOTS[kind] / job_id / "report.json")
     return data
 
 

@@ -9,8 +9,8 @@ job or show the results of an existing job at its own URL.
 From the repository root, use an existing Python environment or create one:
 
 ```bash
-python3 -m venv storage/.dashboard-venv
-source storage/.dashboard-venv/bin/activate
+python3 -m venv .venv
+source .venv/bin/activate
 python -m pip install -r dashboard/requirements.txt
 ARKG_DASHBOARD_SSH=abraham01cyb@alien1 python -B -m uvicorn app:app \
     --app-dir dashboard --host 127.0.0.1 --port 8765
@@ -50,13 +50,15 @@ $env:ARKG_DASHBOARD_SSH = 'abraham01cyb@alien1'
   status refreshes while a run is active. Graph statistics come from the
   manifest and each shard's CSR files. Detailed connectivity is skipped for
   shards over 100,000 nodes or 2 million neighbor entries.
-- Build results show the Slurm runtime. Query reports distinguish host startup
-  from per-query latency, which includes embedding and retrieval. Existing
-  query reports stay in `storage/query-runs/` on the Slurm side.
+- Build results show the Slurm runtime. The job log is saved to
+  `build_reports/<job_id>.log`.
+- Query reports distinguish host startup from per-query latency, which includes
+  embedding and retrieval. The report and service logs live in
+  `query_reports/<job_id>/`, and the Slurm log is `query_reports/<job_id>.log`.
 
 All question sets live in `query_sets/`. Put full input datasets in
 `datasets/` and keep the three-part smoke dataset in its own subfolder.
-Git tracks only the folder placeholders in `query_sets/`, `datasets/`, and
-`graph_builds/`. During the transition, existing graphs in
+Git tracks only the folder placeholders in `query_sets/`, `datasets/`,
+`graph_builds/`, `build_reports/`, and `query_reports/`. Existing graphs in
 `storage/.arkg-graphs/` and the old three-part input in
 `storage/full_hotpotqa_rawdata/` remain readable.

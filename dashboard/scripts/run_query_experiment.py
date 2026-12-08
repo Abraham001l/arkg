@@ -160,7 +160,7 @@ def run_experiment(run_dir, host_ip, report, build_id, count, top_k):
 
 def main(host_ip, build_id=BUILD_ID, count=None, top_k=TOP_K):
     job_id = os.environ["SLURM_JOB_ID"]
-    run_dir = Path("storage/query-runs") / job_id
+    run_dir = Path("query_reports") / job_id
     run_dir.mkdir(parents=True)
     report = {
         "job_id": job_id,

@@ -25,12 +25,15 @@
 /query_sets/*
 !/query_sets/.gitkeep
 
-# local reports, environments, and legacy data
-/storage/
+# generated build and query reports
+/build_reports/*
+!/build_reports/.gitkeep
+/query_reports/*
+!/query_reports/.gitkeep
 
-# generated Slurm logs
-/arkg-build-*.log
-/arkg-query-*.log
+# local dashboard state and legacy data
+/storage/
+/.venv/
 
 # Python bytecode
 __pycache__/

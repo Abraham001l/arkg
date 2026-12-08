@@ -9,7 +9,7 @@
 #SBATCH --gres=gpu:rtx_5070:1
 #SBATCH --time=00:10:00
 #SBATCH --signal=B:TERM@30
-#SBATCH --output=arkg-query-%j.log
+#SBATCH --output=query_reports/%j.log
 
 set -euo pipefail
 cd -- "$HOME/work/arkg"
