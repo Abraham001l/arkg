@@ -60,7 +60,9 @@ $env:ARKG_DASHBOARD_SSH = 'abraham01cyb@alien1'
   A run outside Slurm uses the build ID as the report directory. Set
   `ARKG_PRINT_CSR=1` when running the builder directly to print the graph.
 - Query reports distinguish host startup from per-query latency, which includes
-  embedding and retrieval. The report and service logs live in
+  embedding and retrieval. New runs also show query batch elapsed time,
+  embedding request time, query slot wait, distributed retrieval, and
+  per-shard search and packing. The report and service logs live in
   `query_reports/<job_id>/`, and the Slurm log is `query_reports/<job_id>.log`.
 
 All question sets live in `query_sets/`. Put full input datasets in

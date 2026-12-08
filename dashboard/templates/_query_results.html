@@ -1,3 +1,8 @@
+{% macro timing_row(label, seconds) -%}
+  {%- if seconds is defined -%}
+    <tr><th scope="row">{{ label }}</th><td>{{ "%.3f"|format(seconds * 1000) }} ms</td></tr>
+  {%- endif -%}
+{%- endmacro %}
 {% if data.report %}
   {% set report = data.report %}
   <section class="result-head">
@@ -13,6 +18,28 @@
     <div class="metric"><span>Slowest query</span><strong>{% if latency %}{{ "%.1f"|format(latency.max) }} <small>ms</small>{% else %}—{% endif %}</strong></div>
     <div class="metric"><span>Query host startup</span><strong>{% if report.startup_seconds.query_host is defined %}{{ "%.2f"|format(report.startup_seconds.query_host) }} <small>s</small>{% else %}—{% endif %}</strong></div>
   </div>
+  {% if query_timing or report.queries_elapsed_seconds is defined %}
+    <section class="panel table-panel">
+      <header class="panel-heading">
+        <h2>Query timing</h2>
+        {% if report.queries_elapsed_seconds is defined %}
+          <p class="muted">Query batch elapsed: {{ "%.3f"|format(report.queries_elapsed_seconds) }} s</p>
+        {% endif %}
+      </header>
+      {% if query_timing %}
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Server phase</th><th scope="col">Median</th><th scope="col">Questions timed</th></tr></thead>
+            <tbody>
+              {% for phase in query_timing %}
+                <tr><th scope="row">{{ phase.label }}</th><td>{{ "%.3f"|format(phase.median_ms) }} ms</td><td>{{ phase.samples }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% endif %}
+    </section>
+  {% endif %}
   <section class="panel query-panel">
     <header class="panel-heading">
       <div><h2>Questions and matches</h2><p class="muted">Expand a question to see its ranked matches. Latency includes embedding and retrieval.</p></div>
@@ -29,12 +56,36 @@
         </summary>
         <div class="query-content">
           {% if query.error is defined %}<p class="notice notice-error">{{ query.error }}</p>{% endif %}
+          {% set server = query.server_timing_seconds|default({}) %}
+          {% set coordinator = query.response.coordinator_timing_seconds|default({}) if query.response is defined else {} %}
+          {% if server or coordinator %}
+            <section>
+              <h3>Timing breakdown</h3>
+              <div class="table-scroll">
+                <table>
+                  <thead><tr><th scope="col">Phase</th><th scope="col">Elapsed</th></tr></thead>
+                  <tbody>
+                    {{ timing_row("Embedding request", server.embedding) }}
+                    {{ timing_row("Query slot wait", server.slot_wait) }}
+                    {{ timing_row("Distributed retrieval", server.retrieval) }}
+                    {{ timing_row("Rank 0 worker dispatch and wait", coordinator.local_query) }}
+                    {{ timing_row("Receive and merge other ranks", coordinator.collect_rank_results) }}
+                  </tbody>
+                </table>
+              </div>
+              {% if coordinator %}<p class="muted">The last two phases are part of distributed retrieval. Shards can search concurrently.</p>{% endif %}
+            </section>
+          {% endif %}
           {% for shard in (query.response.results if query.response is defined else []) %}
             <section>
               {% if shard.error is defined %}
                 <p class="notice notice-error">{{ shard.error }}</p>
               {% else %}
-                <h3>{{ shard.subgraph_path.split("/")[-1] }} <span class="muted">· Rank {{ shard.rank }}</span></h3>
+                <h3>{{ shard.subgraph_path.split("/")[-1] }} <span class="muted">· Rank {{ shard.rank }}</span>
+                  {% if shard.search_and_pack_seconds is defined %}
+                    <span class="query-time">{{ "%.3f"|format(shard.search_and_pack_seconds * 1000) }} ms search and packing</span>
+                  {% endif %}
+                </h3>
                 <div class="table-scroll">
                   <table>
                     <thead><tr><th>Node</th><th>Cosine similarity</th><th>Source file</th><th>Offset</th><th>Length</th></tr></thead>

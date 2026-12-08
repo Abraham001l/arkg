@@ -164,6 +164,22 @@ def build_timing_chart(report):
     }
 
 
+def query_timing_summary(report):
+    labels = {
+        "embedding": "Embedding request",
+        "slot_wait": "Query slot wait",
+        "retrieval": "Distributed retrieval",
+    }
+    phases = []
+    for name, label in labels.items():
+        durations = [query["server_timing_seconds"][name] * 1000 for query in report["queries"]
+                     if "error" not in query and name in query.get("server_timing_seconds", {})]
+        if durations:
+            phases.append({"label": label, "median_ms": statistics.median(durations),
+                           "samples": len(durations)})
+    return phases
+
+
 @app.get("/{kind}/{job_id}")
 def run_details(request: Request, kind: str, job_id: str):
     if kind not in {"build", "query"} or not re.fullmatch(r"[0-9]{1,18}", job_id):
@@ -184,5 +200,6 @@ def run_details(request: Request, kind: str, job_id: str):
     totals = {key: sum(shard[key] for shard in data["shards"])
               for key in ("document_count", "node_count", "edges")}
     timing = build_timing_chart(report) if kind == "build" else None
+    query_timing = query_timing_summary(report) if kind == "query" and report else None
     return render(request, "analysis.html", page=kind, data=data, latency=latency,
-                  totals=totals, timing=timing)
+                  totals=totals, timing=timing, query_timing=query_timing)

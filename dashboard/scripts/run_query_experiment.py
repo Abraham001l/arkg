@@ -67,15 +67,26 @@ def wait_until_ready(process, name, url, expected_status=200):
     raise TimeoutError(f"{name} did not become ready within {STARTUP_TIMEOUT} seconds")
 
 
+def read_server_timing(header):
+    timings = {}
+    for entry in header.split(","):
+        match = re.fullmatch(r"(embedding|slot_wait|retrieval);dur=(\d+(?:\.\d+)?)", entry.strip())
+        if match:
+            name, milliseconds = match.groups()
+            timings[name] = float(milliseconds) / 1000
+    return timings
+
+
 def submit_query(query_url, text, top_k):
     request = Request(
         f"{query_url}/query/text",
-        data=json.dumps({"text": text, "top_k": top_k}).encode("utf-8"),
+        data=json.dumps({"text": text, "top_k": top_k, "timing": True}).encode("utf-8"),
         headers={"Content-Type": "application/json"},
     )
     try:
         with urlopen(request, timeout=QUERY_TIMEOUT) as response:
-            return json.load(response)
+            timings = read_server_timing(response.headers.get("Server-Timing", ""))
+            return json.load(response), timings
     except HTTPError as error:
         with error:
             message = error.read(4096).decode("utf-8", errors="replace")
@@ -88,8 +99,10 @@ def run_queries(queries, query_url, records, top_k):
         records.append(record)
         start = time.perf_counter()
         try:
-            result = submit_query(query_url, query["text"], top_k)
+            result, timings = submit_query(query_url, query["text"], top_k)
             record["response"] = result
+            if timings:
+                record["server_timing_seconds"] = timings
             shards = result["results"]
             if not shards or any("error" in shard for shard in shards):
                 raise RuntimeError("One or more shards failed to return matches")
@@ -155,7 +168,11 @@ def run_experiment(run_dir, host_ip, report, build_id, count, top_k):
         wait_until_ready(query_host, "arkg-host", query_url + "/", expected_status=404)
         report["startup_seconds"]["query_host"] = time.perf_counter() - start
 
-        run_queries(queries, query_url, report["queries"], top_k)
+        start = time.perf_counter()
+        try:
+            run_queries(queries, query_url, report["queries"], top_k)
+        finally:
+            report["queries_elapsed_seconds"] = time.perf_counter() - start
 
 
 def main(host_ip, build_id=BUILD_ID, count=None, top_k=TOP_K):

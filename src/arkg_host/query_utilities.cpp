@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
@@ -19,9 +20,21 @@
 struct query_request {
     vector<float> embedding;
     size_t top_k;
+    bool collect_timing;
 };
 
 namespace {
+using query_clock = chrono::steady_clock;
+
+double elapsed_seconds(query_clock::time_point start) {
+    return chrono::duration<double>(query_clock::now() - start).count();
+}
+
+struct query_http_timing {
+    double slot_wait_seconds = 0;
+    double retrieval_seconds = 0;
+};
+
 constexpr int subgraph_paths_size_tag = 10;
 constexpr int subgraph_paths_data_tag = 20;
 constexpr int query_results_size_tag = 30;
@@ -63,14 +76,19 @@ void validate_query_embedding(const vector<float>& embedding) {
 
 query_request parse_query_request(const string& body) {
     const auto json = nlohmann::json::parse(body);
-    query_request request{json.at("embedding").get<vector<float>>(), parse_top_k(json)};
+    query_request request{json.at("embedding").get<vector<float>>(), parse_top_k(json),
+                          json.value("timing", false)};
     validate_query_embedding(request.embedding);
     return request;
 }
 
-string submit_query(query_inbox& inbox, string query_body) {
+string submit_query(query_inbox& inbox, string query_body, query_http_timing* timing = nullptr) {
+    const auto wait_start = timing ? query_clock::now() : query_clock::time_point{};
     unique_lock lock(inbox.sync_mutex);
     inbox.request_slot_ready.wait(lock, [&] { return !inbox.request_in_progress; });
+    if (timing) timing->slot_wait_seconds = elapsed_seconds(wait_start);
+
+    const auto retrieval_start = timing ? query_clock::now() : query_clock::time_point{};
 
     inbox.request = move(query_body);
     inbox.request_waiting = true;
@@ -78,6 +96,7 @@ string submit_query(query_inbox& inbox, string query_body) {
     inbox.query_ready.notify_one();
 
     inbox.response_ready.wait(lock, [&] { return inbox.response_available; });
+    if (timing) timing->retrieval_seconds = elapsed_seconds(retrieval_start);
     auto body = move(inbox.response);
     inbox.response_available = false;
     inbox.request_in_progress = false;
@@ -145,6 +164,7 @@ void register_query_endpoints(httplib::Server& server, query_inbox& inbox,
                                                           httplib::Response& response) {
         string text;
         size_t top_k;
+        bool collect_timing;
         try {
             const auto body = nlohmann::json::parse(request.body);
             text = body.at("text").get<string>();
@@ -152,6 +172,7 @@ void register_query_endpoints(httplib::Server& server, query_inbox& inbox,
                 throw invalid_argument("text must not be blank");
             }
             top_k = parse_top_k(body);
+            collect_timing = body.value("timing", false);
         } catch (const exception& error) {
             send_query_error(response, 400, error.what());
             return;
@@ -164,6 +185,7 @@ void register_query_endpoints(httplib::Server& server, query_inbox& inbox,
 
         // Only claim the MPI query slot once the embedding is ready.
         vector<float> embedding;
+        const auto embedding_start = collect_timing ? query_clock::now() : query_clock::time_point{};
         try {
             embedding = embed_query_text(text, embedding_config);
         } catch (const embedding_timeout& error) {
@@ -174,8 +196,19 @@ void register_query_endpoints(httplib::Server& server, query_inbox& inbox,
             return;
         }
 
-        const nlohmann::json body{{"embedding", move(embedding)}, {"top_k", top_k}};
-        response.set_content(submit_query(inbox, body.dump()), "application/json");
+        const double embedding_seconds = collect_timing ? elapsed_seconds(embedding_start) : 0;
+        const nlohmann::json body{
+            {"embedding", move(embedding)}, {"top_k", top_k}, {"timing", collect_timing},
+        };
+        query_http_timing timing;
+        response.set_content(submit_query(inbox, body.dump(), collect_timing ? &timing : nullptr),
+                             "application/json");
+        if (collect_timing) {
+            response.set_header("Server-Timing",
+                "embedding;dur=" + to_string(1000 * embedding_seconds) +
+                ", slot_wait;dur=" + to_string(1000 * timing.slot_wait_seconds) +
+                ", retrieval;dur=" + to_string(1000 * timing.retrieval_seconds));
+        }
     });
 }
 
@@ -326,8 +359,10 @@ void run_graph_worker(size_t worker_id, int rank, span<const string> subgraph_pa
         nlohmann::json results = nlohmann::json::array();
         try {
             for (size_t i = 0; i < subgraphs.size(); ++i) {
-                results.push_back(query_subgraph(subgraphs[i], subgraph_paths[i],
-                                                 *request, rank));
+                const auto start = request->collect_timing ? query_clock::now() : query_clock::time_point{};
+                auto result = query_subgraph(subgraphs[i], subgraph_paths[i], *request, rank);
+                if (request->collect_timing) result["search_and_pack_seconds"] = elapsed_seconds(start);
+                results.push_back(move(result));
             }
         } catch (const exception& error) {
             results.push_back({{"rank", rank}, {"error", error.what()}});
@@ -393,15 +428,26 @@ void run_query_coordinator(int rank, const string& source_host_url,
     while (true) {
         const string body = broadcast_query(rank, inbox);
         auto request = make_shared<const query_request>(parse_query_request(body));
+        const bool collect_timing = rank == 0 && request->collect_timing;
+        const auto local_start = collect_timing ? query_clock::now() : query_clock::time_point{};
         publish_query(gate, move(request));
 
         auto results = flatten_worker_results(wait_for_local_results(gate));
         if (rank == 0) {
+            const auto collection_start = collect_timing ? query_clock::now() : query_clock::time_point{};
             collect_rank_results(world_size, results);
-            finish_query(*inbox, nlohmann::json{
+            const double collection_seconds = collect_timing ? elapsed_seconds(collection_start) : 0;
+            nlohmann::json response{
                 {"source_host_url", source_host_url},
                 {"results", move(results)},
-            }.dump());
+            };
+            if (collect_timing) {
+                response["coordinator_timing_seconds"] = {
+                    {"local_query", chrono::duration<double>(collection_start - local_start).count()},
+                    {"collect_rank_results", collection_seconds},
+                };
+            }
+            finish_query(*inbox, response.dump());
         } else {
             send_results_to_master(results);
         }
