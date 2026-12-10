@@ -8,6 +8,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -255,6 +256,27 @@ void publish_query(local_query_gate& gate, shared_ptr<const query_request> reque
     gate.query_ready.notify_all();
 }
 
+pair<shared_ptr<const query_request>, size_t>
+wait_for_worker_query(local_query_gate& gate, size_t last_generation) {
+    unique_lock lock(gate.sync_mutex);
+    gate.query_ready.wait(lock, [&] {
+        return gate.generation != last_generation;
+    });
+    return {gate.request, gate.generation};
+}
+
+void publish_worker_results(local_query_gate& gate, size_t worker_id,
+                            nlohmann::json results, size_t generation,
+                            size_t& last_generation) {
+    {
+        lock_guard lock(gate.sync_mutex);
+        gate.worker_results[worker_id] = move(results);
+        ++gate.completed_workers;
+        last_generation = generation;
+    }
+    gate.workers_finished.notify_one();
+}
+
 vector<nlohmann::json> wait_for_local_results(local_query_gate& gate) {
     unique_lock lock(gate.sync_mutex);
     gate.workers_finished.wait(lock, [&] {
@@ -345,16 +367,7 @@ void run_graph_worker(size_t worker_id, int rank, span<const string> subgraph_pa
                       vector<graph>& subgraphs, local_query_gate& gate) {
     size_t last_generation = 0;
     while (true) {
-        shared_ptr<const query_request> request;
-        size_t generation;
-        {
-            unique_lock lock(gate.sync_mutex);
-            gate.query_ready.wait(lock, [&] {
-                return gate.generation != last_generation;
-            });
-            request = gate.request;
-            generation = gate.generation;
-        }
+        const auto [request, generation] = wait_for_worker_query(gate, last_generation);
 
         nlohmann::json results = nlohmann::json::array();
         try {
@@ -368,13 +381,7 @@ void run_graph_worker(size_t worker_id, int rank, span<const string> subgraph_pa
             results.push_back({{"rank", rank}, {"error", error.what()}});
         }
 
-        {
-            lock_guard lock(gate.sync_mutex);
-            gate.worker_results[worker_id] = move(results);
-            ++gate.completed_workers;
-            last_generation = generation;
-        }
-        gate.workers_finished.notify_one();
+        publish_worker_results(gate, worker_id, move(results), generation, last_generation);
     }
 }
 
@@ -722,12 +729,12 @@ void readin_local_subgraphs(span<const string> thread_subgraph_paths,
     }
 }
 
-void load_thread_subgraphs(int thread_id, const string& graph_host_url,
+void load_thread_subgraphs(int thread_id, int rank, const string& graph_host_url,
                            const vector<string>& local_subgraph_paths,
                            const vector<size_t>& thread_subgraph_indices,
                            span<const string>& thread_subgraph_paths,
                            vector<graph>& local_subgraphs,
-                           bool& startup_failed, string& startup_error) {
+                           bool& startup_failed) {
     if (thread_id == 0) return;
 
     const int worker_id = thread_id - 1;
@@ -739,15 +746,17 @@ void load_thread_subgraphs(int thread_id, const string& graph_host_url,
     } catch (const exception& error) {
         #pragma omp critical(arkg_startup_error)
         {
-            startup_failed = true;
-            if (startup_error.empty()) startup_error = error.what();
+            if (!startup_failed) {
+                std::fprintf(stderr, "Rank %d: failed to load subgraphs: %s\n", rank, error.what());
+                startup_failed = true;
+            }
         }
     }
 }
 
 void sync_startup_status_and_setup_query_endpoint(
     int rank, int query_port, httplib::Server& server, query_inbox& inbox,
-    const query_embedding_config& embedding_config, bool& startup_failed, string& startup_error) {
+    const query_embedding_config& embedding_config, bool& startup_failed) {
     // have only thread 0 (communicators) of each rank participate in checking wether startup failed
     if (omp_get_thread_num() == 0) {
         // check if any rank failed to start up
@@ -761,8 +770,7 @@ void sync_startup_status_and_setup_query_endpoint(
             register_query_endpoints(server, inbox, embedding_config);
             if (!server.bind_to_port("127.0.0.1", query_port)) {
                 startup_failed = true;
-                startup_error = "Failed to bind the query server to port " +
-                                to_string(query_port);
+                std::fprintf(stderr, "Failed to bind the query server to port %d\n", query_port);
             }
         }
 

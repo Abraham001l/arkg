@@ -39,12 +39,12 @@ void readin_local_subgraphs(span<const string> thread_subgraph_paths,
                             vector<graph>& local_subgraphs,
                             httplib::Client& graph_file_client);
 
-void load_thread_subgraphs(int thread_id, const string& graph_host_url,
+void load_thread_subgraphs(int thread_id, int rank, const string& graph_host_url,
                            const vector<string>& local_subgraph_paths,
                            const vector<size_t>& thread_subgraph_indices,
                            span<const string>& thread_subgraph_paths,
                            vector<graph>& local_subgraphs,
-                           bool& startup_failed, string& startup_error);
+                           bool& startup_failed);
 
 struct query_inbox {
     mutex sync_mutex;
@@ -78,7 +78,7 @@ struct local_query_gate {
 // Every thread in the host's OpenMP team must call this function.
 void sync_startup_status_and_setup_query_endpoint(
     int rank, int query_port, httplib::Server& server, query_inbox& inbox,
-    const query_embedding_config& embedding_config, bool& startup_failed, string& startup_error);
+    const query_embedding_config& embedding_config, bool& startup_failed);
 
 void run_query_coordinator(int rank, const string& source_host_url,
                            local_query_gate& gate, query_inbox* inbox);

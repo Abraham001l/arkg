@@ -42,6 +42,7 @@ set_target_properties(file_host PROPERTIES CXX_EXTENSIONS OFF)
 add_executable(arkg_host
     src/arkg_host/main.cpp
     src/arkg_host/query_utilities.cpp
+    src/arkg_host/startup_utilities.cpp
 )
 
 target_include_directories(arkg_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
